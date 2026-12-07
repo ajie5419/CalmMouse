@@ -45,4 +45,73 @@ final class PrecisionFilterTests: XCTestCase {
         XCTAssertEqual(r.scaleY, 1.0, accuracy: 0.001)
         XCTAssertEqual(r.scaleX, 0.4, accuracy: 0.001)
     }
+
+    func testRestingFingerHorizontalScrollEmitsBeganChangedEnded() {
+        let h = RestingFingerHorizontalScroll()
+        // Initial two fingers: left (id 1) and resting right (id 2)
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.30, y: 0.60),
+            TouchSample(id: 2, x: 0.72, y: 0.62),
+        ], at: 1.00))
+
+        // Left finger swipes right past threshold while right finger rests
+        let began = h.handleFrame([
+            TouchSample(id: 1, x: 0.34, y: 0.60),
+            TouchSample(id: 2, x: 0.722, y: 0.621),
+        ], at: 1.01)
+        guard case .began(let d1) = began else { return XCTFail("expected .began, got \(String(describing: began))") }
+        XCTAssertEqual(d1, 0.04, accuracy: 0.001)
+
+        // Continues swiping right
+        let changed = h.handleFrame([
+            TouchSample(id: 1, x: 0.39, y: 0.60),
+            TouchSample(id: 2, x: 0.723, y: 0.621),
+        ], at: 1.02)
+        guard case .changed(let d2) = changed else { return XCTFail("expected .changed, got \(String(describing: changed))") }
+        XCTAssertEqual(d2, 0.05, accuracy: 0.001)
+
+        // Left finger lifts -> clean .ended
+        let ended = h.handleFrame([
+            TouchSample(id: 2, x: 0.723, y: 0.621),
+        ], at: 1.03)
+        XCTAssertEqual(ended, .ended)
+    }
+
+    func testRestingFingerHorizontalScrollIgnoresTwoFingerSpaceSwipe() {
+        let h = RestingFingerHorizontalScroll()
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.30, y: 0.60),
+            TouchSample(id: 2, x: 0.70, y: 0.60),
+        ], at: 1.00))
+        // Both fingers move right together (Space swipe) -> must not synthesize scroll
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.36, y: 0.60),
+            TouchSample(id: 2, x: 0.76, y: 0.60),
+        ], at: 1.02))
+    }
+
+    func testRestingFingerHorizontalScrollIgnoresVerticalScrollAndNativeHorizontal() {
+        let h = RestingFingerHorizontalScroll()
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.30, y: 0.50),
+            TouchSample(id: 2, x: 0.72, y: 0.60),
+        ], at: 1.00))
+        // Left finger scrolls vertically -> must not synthesize horizontal scroll
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.31, y: 0.60),
+            TouchSample(id: 2, x: 0.72, y: 0.60),
+        ], at: 1.02))
+
+        // If native horizontal scroll just arrived, suppress synthesis
+        h.reset()
+        h.noteNativeHorizontalScroll(at: 2.00)
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.30, y: 0.60),
+            TouchSample(id: 2, x: 0.72, y: 0.62),
+        ], at: 2.01))
+        XCTAssertNil(h.handleFrame([
+            TouchSample(id: 1, x: 0.38, y: 0.60),
+            TouchSample(id: 2, x: 0.72, y: 0.62),
+        ], at: 2.02))
+    }
 }

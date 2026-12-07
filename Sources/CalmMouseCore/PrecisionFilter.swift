@@ -34,12 +34,16 @@ public final class PreClickDetector {
         }
 
         var triggered = false
+        var anyMoving = false
         var next: [Int: Sample] = [:]
         next.reserveCapacity(touches.count)
 
         for touch in touches {
             if let prev = previous[touch.id] {
                 let dist = hypot(touch.x - prev.x, touch.y - prev.y)
+                if dist > maxMove {
+                    anyMoving = true
+                }
                 let deltaSize = touch.size - prev.size
                 if dist <= maxMove && touch.size >= minPressSize && deltaSize >= sizeJumpThreshold {
                     triggered = true
@@ -48,7 +52,137 @@ public final class PreClickDetector {
             next[touch.id] = Sample(x: touch.x, y: touch.y, size: touch.size)
         }
         previous = next
-        return triggered
+        return triggered && !anyMoving
+    }
+}
+
+/// Synthetic horizontal scroll output when one finger rests on the Magic Mouse while another
+/// finger swipes horizontally (macOS's native Magic Mouse driver drops horizontal scroll when
+/// 2 fingers are present because it treats two-finger horizontal motion as a Space-swipe candidate).
+public enum RestingHorizontalScrollOutput: Equatable, Sendable {
+    case began(deltaX: Double)
+    case changed(deltaX: Double)
+    case ended
+}
+
+/// Detects "1 resting finger + 1 horizontally swiping finger" on the Magic Mouse surface and
+/// emits normalized horizontal deltas so `TapController` can synthesize smooth continuous
+/// horizontal scroll events that macOS's native driver suppresses.
+public final class RestingFingerHorizontalScroll {
+    public var enabled: Bool = true
+    /// Minimum horizontal displacement from touch origin before committing to horizontal scroll.
+    public var startThreshold: Double = 0.022
+    /// Moving finger must be at least this many times more horizontal than vertical.
+    public var horizontalRatio: Double = 1.4
+    /// Maximum displacement allowed for the resting finger (or mover must travel >= 3× farther).
+    public var restingMaxTravel: Double = 0.015
+
+    private var buttonIsDown = false
+    private var active = false
+    private var movingID: Int?
+    private var restingID: Int?
+    private var origins: [Int: (x: Double, y: Double)] = [:]
+    private var lastPos: [Int: (x: Double, y: Double)] = [:]
+    private var lastNativeHorizontalAt: TimeInterval = -.infinity
+
+    public init() {}
+
+    public func physicalButton(isDown: Bool) {
+        buttonIsDown = isDown
+    }
+
+    /// Notify when macOS natively emitted a horizontal scroll event so we never double-scroll.
+    public func noteNativeHorizontalScroll(at t: TimeInterval) {
+        lastNativeHorizontalAt = t
+    }
+
+    public func reset() {
+        active = false
+        movingID = nil
+        restingID = nil
+        origins.removeAll()
+        lastPos.removeAll()
+    }
+
+    public func handleFrame(_ touches: [TouchSample], at t: TimeInterval) -> RestingHorizontalScrollOutput? {
+        guard enabled, !buttonIsDown, touches.count == 2 else {
+            let wasActive = active
+            reset()
+            return wasActive ? .ended : nil
+        }
+
+        // Native driver is already emitting horizontal scroll — let it handle scrolling.
+        if t - lastNativeHorizontalAt <= 0.08 {
+            let wasActive = active
+            reset()
+            return wasActive ? .ended : nil
+        }
+
+        let t0 = touches[0], t1 = touches[1]
+
+        if active {
+            guard let mID = movingID, let rID = restingID,
+                  let mover = touches.first(where: { $0.id == mID }),
+                  let rester = touches.first(where: { $0.id == rID }),
+                  let prevMover = lastPos[mID],
+                  let prevRester = lastPos[rID] else {
+                reset()
+                return .ended
+            }
+            let stepMoverX = mover.x - prevMover.x
+            let stepResterX = rester.x - prevRester.x
+            let stepResterY = rester.y - prevRester.y
+            lastPos[mID] = (mover.x, mover.y)
+            lastPos[rID] = (rester.x, rester.y)
+
+            // If the resting finger suddenly moves in the same horizontal direction (user started
+            // a two-finger Space swipe), yield cleanly.
+            if abs(stepResterX) > 0.018 && stepResterX * stepMoverX > 0 && abs(stepResterX) >= abs(stepResterY) {
+                reset()
+                return .ended
+            }
+            return .changed(deltaX: stepMoverX)
+        }
+
+        // Not active yet: track origins for this two-finger pair.
+        if origins[t0.id] == nil || origins[t1.id] == nil {
+            origins = [t0.id: (t0.x, t0.y), t1.id: (t1.x, t1.y)]
+            lastPos = origins
+            return nil
+        }
+
+        guard let o0 = origins[t0.id], let o1 = origins[t1.id] else { return nil }
+        let dx0 = t0.x - o0.x, dy0 = t0.y - o0.y
+        let dx1 = t1.x - o1.x, dy1 = t1.y - o1.y
+        let dist0 = hypot(dx0, dy0)
+        let dist1 = hypot(dx1, dy1)
+
+        func matches(mover: TouchSample, mDx: Double, mDy: Double, resterDist: Double) -> Bool {
+            let absX = abs(mDx)
+            guard absX >= startThreshold else { return false }
+            guard absX >= abs(mDy) * horizontalRatio else { return false }
+            return resterDist <= restingMaxTravel || absX >= resterDist * 3.0
+        }
+
+        let prev0 = lastPos[t0.id] ?? o0
+        let prev1 = lastPos[t1.id] ?? o1
+        lastPos[t0.id] = (t0.x, t0.y)
+        lastPos[t1.id] = (t1.x, t1.y)
+
+        if matches(mover: t0, mDx: dx0, mDy: dy0, resterDist: dist1) {
+            active = true
+            movingID = t0.id
+            restingID = t1.id
+            return .began(deltaX: t0.x - prev0.x)
+        }
+        if matches(mover: t1, mDx: dx1, mDy: dy1, resterDist: dist0) {
+            active = true
+            movingID = t1.id
+            restingID = t0.id
+            return .began(deltaX: t1.x - prev1.x)
+        }
+
+        return nil
     }
 }
 

@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Tap-to-click context: physical Magic Mouse buttons and real scrolling both veto taps.
         tap.onMagicButton = { [weak self] isDown, t in self?.tapToClick.physicalButton(isDown: isDown, at: t) }
         tap.onMagicScroll = { [weak self] magnitude, t in self?.tapToClick.scrollActivity(deltaMagnitude: magnitude, at: t) }
+        tap.onMagicHorizontalScroll = { [weak self] t in self?.tapToClick.noteNativeHorizontalScroll(at: t) }
         tap.shouldConvertClickToMiddle = { [weak self] in
             guard let self else { return false }
             return self.settings.threeFingerMiddleClick && self.tapToClick.activeTouchCount >= 3
@@ -52,6 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tapToClick.onPreClickDetected = { [weak self] in
             guard let self, self.settings.enabled, self.settings.preClickScrollLock else { return }
             self.blocker.suppressExternally(until: MachTime.now() + 0.09)
+        }
+        tapToClick.onRestingHorizontalScroll = { [weak self] output in
+            guard let self, self.settings.enabled else { return }
+            let cfg = self.blocker.config
+            guard !cfg.disableScrollEntirely, !cfg.blockHorizontalScroll else { return }
+            if case .ended = output {
+                self.tapToClick.postSyntheticHorizontalScroll(output, scale: 1.0, reverse: cfg.reverseMagicMouseScroll)
+                return
+            }
+            guard !self.blocker.isBlocking(at: MachTime.now()) else { return }
+            let scale = cfg.scrollSpeed * cfg.horizontalScrollSpeed
+            self.tapToClick.postSyntheticHorizontalScroll(output, scale: scale, reverse: cfg.reverseMagicMouseScroll)
         }
         LiveTouchMonitor.shared.onVisualizationChanged = { [weak self] _ in
             guard let self, AXIsProcessTrusted() else { return }
@@ -176,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    threeFingerMiddleClick: settings.threeFingerMiddleClick,
                                    browserGestures: settings.gestureConfig.hasAnyAction,
                                    preClickScrollLock: settings.preClickScrollLock,
+                                   restingFingerHorizontalScroll: !settings.blockHorizontalScroll,
                                    liveVisualization: LiveTouchMonitor.shared.isVisualizing,
                                    mouseType: settings.mouseType) {
             tapToClick.start()

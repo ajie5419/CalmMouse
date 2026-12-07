@@ -29,6 +29,7 @@ final class EventTap {
     /// Tap-to-click context feeds. Called on the tap's run loop (main) for Magic Mouse events.
     var onMagicButton: ((_ isDown: Bool, _ t: TimeInterval) -> Void)?
     var onMagicScroll: ((_ deltaMagnitude: Double, _ t: TimeInterval) -> Void)?
+    var onMagicHorizontalScroll: ((_ t: TimeInterval) -> Void)?
     /// Returns true when a physical Magic Mouse left-click should be converted to a middle-click
     /// (three fingers resting on the Magic Mouse surface).
     var shouldConvertClickToMiddle: (() -> Bool)?
@@ -300,6 +301,9 @@ final class EventTap {
     }
 
     private func handleScroll(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        if event.getIntegerValueField(.eventSourceUserData) == TapController.syntheticScrollTag {
+            return Unmanaged.passUnretained(event)
+        }
         let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
         let (kind, _) = classify(event, .scroll(isContinuous: isContinuous))
         let magic = kind == .magicMouse
@@ -326,6 +330,9 @@ final class EventTap {
             // Feed tap-to-click regardless of the decision: physically, the finger IS moving,
             // even when the scroll is being swallowed.
             onMagicScroll?(abs(e.deltaX) + abs(e.deltaY), t)
+            if abs(e.deltaX) > 0.5 && e.momentum == .none {
+                onMagicHorizontalScroll?(t)
+            }
         }
 
         switch decision {

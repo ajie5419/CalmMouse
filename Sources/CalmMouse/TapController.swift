@@ -16,10 +16,13 @@ final class TapController {
     /// release-grace window after every tap made "tap, then scroll" dead for 200 ms — and the
     /// whole-gesture swallow stretched that into the entire next swipe.
     static let syntheticClickTag: Int64 = 0x476D_546B // "GmTk"
+    /// Tag for synthetic horizontal scroll events (resting finger + horizontal swipe).
+    static let syntheticScrollTag: Int64 = 0x476D_5473 // "GmTs"
 
     private let recognizer: TapRecognizer
     let gestures: GestureRecognizer
     let preClick = PreClickDetector()
+    let restingHorizontalScroll = RestingFingerHorizontalScroll()
     private let log = Logger(subsystem: "com.mose.app", category: "tap-to-click")
 
     private var devices: [Multitouch.DeviceRef] = []
@@ -69,16 +72,19 @@ final class TapController {
     var onBrowserGestureFired: (() -> Void)?
     /// Fired when a fingertip contact-size surge signals an imminent physical press.
     var onPreClickDetected: (() -> Void)?
+    /// Fired when one finger rests on the surface while another finger swipes horizontally.
+    var onRestingHorizontalScroll: ((RestingHorizontalScrollOutput) -> Void)?
     private var lastTwoFingerSwipeSuppress = false
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, or live touch visualization) listens to the Magic Mouse.
+    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, resting-finger horizontal scroll, or live touch visualization) listens to the Magic Mouse.
     static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
                           browserGestures: Bool = false, preClickScrollLock: Bool = false,
+                          restingFingerHorizontalScroll: Bool = false,
                           liveVisualization: Bool = false, mouseType: MouseTypeSetting) -> Bool {
         if liveVisualization && mouseType != .wheelMouse { return true }
-        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock) && mouseType != .wheelMouse
+        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock || restingFingerHorizontalScroll) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
@@ -109,6 +115,7 @@ final class TapController {
         endDragIfActive()
         recognizer.reset()
         gestures.reset()
+        restingHorizontalScroll.reset()
     }
 
     private func attachDevices() {
@@ -148,11 +155,16 @@ final class TapController {
 
     func physicalButton(isDown: Bool, at t: TimeInterval) {
         gestures.physicalButton(isDown: isDown, at: t)
+        restingHorizontalScroll.physicalButton(isDown: isDown)
         handle(recognizer.physicalButton(isDown: isDown, at: t))
     }
 
     func scrollActivity(deltaMagnitude: Double, at t: TimeInterval) {
         handle(recognizer.noteScroll(deltaMagnitude: deltaMagnitude, at: t))
+    }
+
+    func noteNativeHorizontalScroll(at t: TimeInterval) {
+        restingHorizontalScroll.noteNativeHorizontalScroll(at: t)
     }
 
     // MARK: Frames (arrive on the MT framework's thread)
@@ -164,6 +176,9 @@ final class TapController {
             activeTouchCount = touches.count
             if preClick.detect(touches) {
                 onPreClickDetected?()
+            }
+            if let hScroll = restingHorizontalScroll.handleFrame(touches, at: t) {
+                onRestingHorizontalScroll?(hScroll)
             }
             LiveTouchMonitor.shared.update(touches: touches, at: t)
 
@@ -307,6 +322,52 @@ final class TapController {
         up.post(tap: .cghidEventTap)
         middleTapsPosted += 1
         log.info("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
+    }
+
+    /// Synthesizes a smooth continuous horizontal scroll event when one finger rests on the
+    /// Magic Mouse while another finger swipes horizontally.
+    func postSyntheticHorizontalScroll(_ output: RestingHorizontalScrollOutput, scale: Double, reverse: Bool) {
+        let natural = (CFPreferencesCopyAppValue(
+            "com.apple.swipescrolldirection" as CFString,
+            kCFPreferencesAnyApplication
+        ) as? Bool) ?? true
+        let sign: Double = (natural ? 1.0 : -1.0) * (reverse ? -1.0 : 1.0)
+        let pointsPerUnit = 520.0
+
+        let phaseRaw: Int64
+        let pointX: Double
+        switch output {
+        case .began(let dx):
+            phaseRaw = 1
+            pointX = dx * pointsPerUnit * scale * sign
+        case .changed(let dx):
+            phaseRaw = 2
+            pointX = dx * pointsPerUnit * scale * sign
+            if abs(pointX) < 0.05 { return }
+        case .ended:
+            phaseRaw = 4
+            pointX = 0
+        }
+
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.localEventsSuppressionInterval = 0
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: 0,
+            wheel2: 0,
+            wheel3: 0
+        ) else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticScrollTag)
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseRaw)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        // Line delta first (setting it overwrites point/fixed deltas), then point and fixed.
+        event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 8.0).rounded()))
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(pointX.rounded()))
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX)
+        event.post(tap: .cghidEventTap)
     }
 
     private func performBrowserGesture(_ action: BrowserGestureAction) {
