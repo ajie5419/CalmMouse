@@ -214,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Status item
 
     private func buildStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.icon(named: "magicmouse.fill")
 
         let menu = NSMenu()
@@ -243,14 +243,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static func icon(named name: String) -> NSImage? {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "CalmMouse")
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "mosE")
         image?.isTemplate = true
+        return image
+    }
+
+    /// Liquid Mouse: uses the native `magicmouse` SF Symbol silhouette filled from the bottom
+    /// proportionally to the battery level, keeping 1× icon width and native template tinting.
+    private static func liquidMouseIcon(percent: Int) -> NSImage? {
+        guard let outline = NSImage(systemSymbolName: "magicmouse", accessibilityDescription: "mosE"),
+              let fill = NSImage(systemSymbolName: "magicmouse.fill", accessibilityDescription: "mosE") else {
+            return icon(named: "magicmouse.fill")
+        }
+        let size = outline.size
+        guard size.width > 0, size.height > 0 else { return icon(named: "magicmouse.fill") }
+        let clamped = max(0, min(100, percent))
+        let image = NSImage(size: size, flipped: false) { rect in
+            // Clip the filled symbol from the bottom edge proportionally to battery percentage.
+            // Inset vertically by ~8% to match the symbol's inner body bounds.
+            let bottomInset = rect.height * 0.08
+            let bodyHeight = rect.height * 0.84
+            let fillHeight = clamped > 0 ? max(bodyHeight * CGFloat(clamped) / 100.0, 1.5) : 0
+            if fillHeight > 0 {
+                NSGraphicsContext.saveGraphicsState()
+                NSRect(x: 0, y: bottomInset, width: rect.width, height: fillHeight).clip()
+                fill.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.9)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            outline.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            return true
+        }
+        image.isTemplate = true
         return image
     }
 
     private func refreshStatusIcon() {
         guard let button = statusItem.button else { return }
         let trusted = AXIsProcessTrusted()
+        let batteryPercent = battery.latest?.percent
+        let isLow = lowBatteryFlag || (settings.batteryWarningEnabled && (batteryPercent.map { $0 <= settings.batteryWarningThreshold } ?? false))
+        let normalIcon: NSImage? = (settings.showBatteryInMenuBar && batteryPercent != nil)
+            ? Self.liquidMouseIcon(percent: batteryPercent!)
+            : Self.icon(named: "magicmouse.fill")
+        let batterySuffix = batteryPercent.map { " · \($0)%" } ?? ""
 
         // Always a Magic Mouse silhouette — in a crowded menu bar you need to know *which* app is
         // asking for something. State is carried by fill, tint and dimming instead of a new glyph.
@@ -259,33 +294,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.contentTintColor = .systemOrange
             button.toolTip = L("CalmMouse needs Accessibility permission")
         } else if !settings.enabled {
-            button.image = Self.icon(named: "magicmouse")
+            button.image = (settings.showBatteryInMenuBar && batteryPercent != nil)
+                ? Self.liquidMouseIcon(percent: batteryPercent!)
+                : Self.icon(named: "magicmouse")
             button.contentTintColor = nil
-            button.toolTip = L("CalmMouse is paused")
+            button.toolTip = L("CalmMouse is paused") + batterySuffix
         } else if !tap.isRunning {
             button.image = Self.icon(named: "magicmouse.fill")
             button.contentTintColor = .systemOrange
             button.toolTip = L("CalmMouse couldn't start its event tap")
-        } else if lowBatteryFlag {
-            button.image = Self.icon(named: "magicmouse.fill")
-            button.contentTintColor = .systemYellow
-            button.toolTip = L("CalmMouse — active · Mouse battery low")
+        } else if isLow {
+            button.image = normalIcon
+            button.contentTintColor = .systemOrange
+            button.toolTip = L("CalmMouse — active · Mouse battery low") + batterySuffix
         } else {
-            button.image = Self.icon(named: "magicmouse.fill")
+            button.image = normalIcon
             button.contentTintColor = nil
-            button.toolTip = L("CalmMouse — active")
+            button.toolTip = L("CalmMouse — active") + batterySuffix
         }
         // Only a deliberate pause dims the icon. Something that needs the user's attention must
         // stay at full strength — a faint warning in a crowded menu bar is no warning at all.
         button.appearsDisabled = trusted && !settings.enabled
-
-        if settings.showBatteryInMenuBar, let percent = battery.latest?.percent {
-            button.title = " \(percent)%"
-            button.imagePosition = .imageLeading
-        } else {
-            button.title = ""
-            button.imagePosition = .imageOnly
-        }
+        button.title = ""
+        button.imagePosition = .imageOnly
     }
 
     private func refreshMenu() {
