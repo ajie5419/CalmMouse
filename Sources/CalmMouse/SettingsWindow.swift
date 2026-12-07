@@ -753,8 +753,10 @@ private struct MagicMouseForm: View {
                              caption: L("The page stays put while you click.")) {
                     Toggle("Don't scroll while clicking", isOn: $settings.blockScrollWhileClicked)
                 }
-                ExplainedRow(caption: L("Locks scrolling slightly before the click\nby sensing finger pressure buildup.")) {
-                    Toggle("Pre-click scroll lock", isOn: $settings.preClickScrollLock)
+                if TapController.isSupported {
+                    ExplainedRow(caption: L("Locks scrolling slightly before the click\nby sensing finger pressure buildup.")) {
+                        Toggle("Pre-click scroll lock", isOn: $settings.preClickScrollLock)
+                    }
                 }
                 ExplainedRow(preview: settings.blockHorizontalScroll ? .ignoreSideways : .straightLines,
                              caption: L("Straight lines: a swipe can't drift.\nUp and down only: no sideways at all.")) {

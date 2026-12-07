@@ -71,6 +71,7 @@ final class TapController {
     private var synthCoastTimer: Timer?
     private var synthCoastVelocity: Double = 0
     private var synthCoastBegan = false
+    private var synthCoastBaseTouchCount = 0
     /// Tracks whether the previous Multitouch C callback was empty so idle frames skip main-queue hops.
     fileprivate var lastCallbackWasEmpty = true
 
@@ -138,8 +139,9 @@ final class TapController {
         recognizer.reset()
         gestures.reset()
         restingHorizontalScroll.reset()
-        stopSyntheticCoast(sendEnd: false)
+        stopSyntheticCoast(sendEnd: true)
         edgeRejection.reset()
+        preClick.reset()
         if lastEdgeOnly {
             lastEdgeOnly = false
             onEdgeOnlyTouchChanged?(false)
@@ -176,6 +178,15 @@ final class TapController {
             attachDevices()
             endDragIfActive()
             recognizer.reset()
+            gestures.reset()
+            restingHorizontalScroll.reset()
+            stopSyntheticCoast(sendEnd: true)
+            edgeRejection.reset()
+            preClick.reset()
+            if lastEdgeOnly {
+                lastEdgeOnly = false
+                onEdgeOnlyTouchChanged?(false)
+            }
         }
     }
 
@@ -203,6 +214,14 @@ final class TapController {
             framesReceived += 1
             touchesSeen += touches.count
             lastRawTouches = touches
+            // Stop synthetic horizontal momentum coast immediately if a new finger lands.
+            if synthCoastTimer != nil {
+                if touches.count < synthCoastBaseTouchCount {
+                    synthCoastBaseTouchCount = touches.count
+                } else if touches.count > synthCoastBaseTouchCount {
+                    stopSyntheticCoast(sendEnd: true)
+                }
+            }
             LiveTouchMonitor.shared.update(touches: touches, at: t)
             onRawTouchFrame?(touches, t)
 
@@ -439,6 +458,7 @@ final class TapController {
         let damping = 0.80 + min(max(decay, 0.0), 1.0) * 0.14 // 0.80...0.94 per 60Hz tick
         synthCoastVelocity = initialVelocity * dt
         synthCoastBegan = false
+        synthCoastBaseTouchCount = lastRawTouches.count
         let timer = Timer(timeInterval: dt, repeats: true) { [weak self] _ in
             guard let self else { return }
             if abs(self.synthCoastVelocity) < 0.35 {
