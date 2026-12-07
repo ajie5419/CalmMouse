@@ -21,6 +21,7 @@ final class LiveTouchMonitor {
 
     /// How many showcase views are currently visible and want live touch frames.
     private var subscriberCount = 0
+    private var lastNotifyAt: TimeInterval = -.infinity
     var isVisualizing: Bool { subscriberCount > 0 }
     var onVisualizationChanged: ((Bool) -> Void)?
 
@@ -57,7 +58,11 @@ final class LiveTouchMonitor {
             trails[touch.id] = list
         }
         prune(at: t)
-        NotificationCenter.default.post(name: Self.didUpdate, object: nil)
+        // Throttle UI redraw notifications to ~30 Hz (matches MouseStageView's animation rate).
+        if t - lastNotifyAt >= 0.033 || touches.isEmpty {
+            lastNotifyAt = t
+            NotificationCenter.default.post(name: Self.didUpdate, object: nil)
+        }
     }
 
     func prune(at now: TimeInterval) {

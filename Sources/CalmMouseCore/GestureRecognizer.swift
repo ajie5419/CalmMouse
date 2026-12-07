@@ -150,18 +150,20 @@ public final class GestureRecognizer {
     @discardableResult
     public func handleFrame(_ touches: [TouchSample], at t: TimeInterval) -> [BrowserGestureAction] {
         guard config.hasAnyAction else {
-            reset()
+            if twoActive || twoSwipeActive { reset() }
+            return []
+        }
+        if touches.isEmpty && !twoActive && !twoSwipeActive {
             return []
         }
 
+        let swipeAction = updateTwoFingerVerticalSwipe(touches, at: t)
+        if swipeAction != nil { twoInvalidated = true }
+        let tapAction = updateTwoFingerDoubleTap(touches, at: t)
+        if swipeAction == nil && tapAction == nil { return [] }
         var actions: [BrowserGestureAction] = []
-        if let swipeAction = updateTwoFingerVerticalSwipe(touches, at: t) {
-            twoInvalidated = true
-            actions.append(swipeAction)
-        }
-        if let tapAction = updateTwoFingerDoubleTap(touches, at: t) {
-            actions.append(tapAction)
-        }
+        if let swipeAction { actions.append(swipeAction) }
+        if let tapAction { actions.append(tapAction) }
         return actions
     }
 
@@ -188,17 +190,19 @@ public final class GestureRecognizer {
             twoInvalidated = true
         }
 
+        var remainingCount = 0
         for touch in touches {
             if let origin = twoOrigins[touch.id] {
-                let dist = hypot(touch.x - origin.x, touch.y - origin.y)
-                if dist > config.twoFingerTapMaxMovement {
+                remainingCount += 1
+                let dx = touch.x - origin.x
+                let dy = touch.y - origin.y
+                if dx * dx + dy * dy > config.twoFingerTapMaxMovement * config.twoFingerTapMaxMovement {
                     twoInvalidated = true
                 }
             }
         }
 
-        let remaining = touches.filter { twoOrigins[$0.id] != nil }
-        if remaining.isEmpty {
+        if remainingCount == 0 {
             let valid = !twoInvalidated
                 && !buttonIsDown
                 && (t - twoStartTime) <= config.twoFingerTapMaxDuration
@@ -231,10 +235,12 @@ public final class GestureRecognizer {
         }
 
         guard touches.count == 2 else {
-            twoSwipeActive = false
-            twoSwipeOrigins.removeAll()
-            twoSwipeFired = false
-            isTwoFingerVerticalSwiping = false
+            if twoSwipeActive {
+                twoSwipeActive = false
+                twoSwipeOrigins.removeAll(keepingCapacity: true)
+                twoSwipeFired = false
+                isTwoFingerVerticalSwiping = false
+            }
             return nil
         }
 

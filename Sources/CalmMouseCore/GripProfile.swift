@@ -129,6 +129,7 @@ public final class GripLearner {
     public var learningEnabled: Bool = true
 
     private struct TrackedTouch {
+        var id: Int
         var originX: Double
         var originY: Double
         var lastX: Double
@@ -140,38 +141,56 @@ public final class GripLearner {
         var lastRestRecordedAt: TimeInterval
     }
 
-    private var tracked: [Int: TrackedTouch] = [:]
+    /// Tiny reused array (<= 5 fingers) — eliminates Set + Dictionary allocations at 90Hz.
+    private var tracked: [TrackedTouch] = []
     private var buttonIsDown = false
 
     public init(profile: GripProfile = GripProfile()) {
         self.profile = profile
+        self.tracked.reserveCapacity(6)
     }
 
     public func reset() {
         profile = GripProfile()
-        tracked.removeAll()
+        tracked.removeAll(keepingCapacity: true)
     }
 
     public func physicalButton(isDown: Bool) {
         buttonIsDown = isDown
     }
 
+    private func indexOfTracked(_ id: Int) -> Int? {
+        for i in 0..<tracked.count where tracked[i].id == id { return i }
+        return nil
+    }
+
     /// Processes a raw Multitouch frame. Returns `true` if `profile` was updated.
     @discardableResult
     public func handleFrame(_ touches: [TouchSample], at t: TimeInterval) -> Bool {
-        let currentIDs = Set(touches.map(\.id))
-        tracked = tracked.filter { currentIDs.contains($0.key) }
+        if touches.isEmpty {
+            if !tracked.isEmpty { tracked.removeAll(keepingCapacity: true) }
+            return false
+        }
+
+        // Remove lifted touches in-place with zero heap allocations.
+        var idx = tracked.count - 1
+        while idx >= 0 {
+            let tid = tracked[idx].id
+            var alive = false
+            for touch in touches where touch.id == tid { alive = true; break }
+            if !alive { tracked.remove(at: idx) }
+            idx -= 1
+        }
 
         guard learningEnabled else {
-            for touch in touches {
-                if tracked[touch.id] == nil {
-                    tracked[touch.id] = TrackedTouch(
-                        originX: touch.x, originY: touch.y,
-                        lastX: touch.x, lastY: touch.y,
-                        baselineSize: touch.size, lastSize: touch.size,
-                        startTime: t, maxMove: 0, lastRestRecordedAt: t
-                    )
-                }
+            for touch in touches where indexOfTracked(touch.id) == nil {
+                tracked.append(TrackedTouch(
+                    id: touch.id,
+                    originX: touch.x, originY: touch.y,
+                    lastX: touch.x, lastY: touch.y,
+                    baselineSize: touch.size, lastSize: touch.size,
+                    startTime: t, maxMove: 0, lastRestRecordedAt: t
+                ))
             }
             return false
         }
@@ -179,26 +198,29 @@ public final class GripLearner {
         var updated = false
 
         for touch in touches {
-            guard var state = tracked[touch.id] else {
-                tracked[touch.id] = TrackedTouch(
+            guard let i = indexOfTracked(touch.id) else {
+                tracked.append(TrackedTouch(
+                    id: touch.id,
                     originX: touch.x, originY: touch.y,
                     lastX: touch.x, lastY: touch.y,
                     baselineSize: touch.size, lastSize: touch.size,
                     startTime: t, maxMove: 0, lastRestRecordedAt: t
-                )
+                ))
                 continue
             }
 
-            let stepDx = touch.x - state.lastX
-            let stepDy = touch.y - state.lastY
-            let stepDist = hypot(stepDx, stepDy)
-            let fromOrigin = hypot(touch.x - state.originX, touch.y - state.originY)
-            state.maxMove = max(state.maxMove, fromOrigin)
+            let stepDx = touch.x - tracked[i].lastX
+            let stepDy = touch.y - tracked[i].lastY
+            let stepDistSq = stepDx * stepDx + stepDy * stepDy
+            let fromOriginDx = touch.x - tracked[i].originX
+            let fromOriginDy = touch.y - tracked[i].originY
+            let fromOrigin = (fromOriginDx * fromOriginDx + fromOriginDy * fromOriginDy).squareRoot()
+            if fromOrigin > tracked[i].maxMove { tracked[i].maxMove = fromOrigin }
 
             // 1. Resting / grip posture sample: finger stationary for >= 0.35s.
-            if !buttonIsDown, state.maxMove <= 0.018, (t - state.startTime) >= 0.35,
-               (t - state.lastRestRecordedAt) >= 0.40 {
-                state.lastRestRecordedAt = t
+            if !buttonIsDown, tracked[i].maxMove <= 0.018, (t - tracked[i].startTime) >= 0.35,
+               (t - tracked[i].lastRestRecordedAt) >= 0.40 {
+                tracked[i].lastRestRecordedAt = t
                 profile.depositResting(x: touch.x, y: touch.y)
                 profile.restingSamples += 1
                 if touch.x < 0.16 {
@@ -214,11 +236,10 @@ public final class GripLearner {
             }
 
             // 2. Active scrolling lane & wrist tilt angle sample.
-            if !buttonIsDown, stepDist >= 0.012, touch.x >= 0.08, touch.x <= 0.92 {
+            if !buttonIsDown, stepDistSq >= 0.000144, touch.x >= 0.08, touch.x <= 0.92 {
                 profile.depositScroll(x: touch.x, y: touch.y)
                 profile.scrollSamples += 1
                 if abs(stepDy) >= abs(stepDx) * 1.35 && abs(stepDy) >= 0.015 {
-                    // Normalize direction so both up and down strokes report the same wrist tilt sign.
                     let signedDx = stepDy >= 0 ? stepDx : -stepDx
                     let signedDy = abs(stepDy)
                     let angle = min(max(atan2(signedDx, signedDy), -0.28), 0.28)
@@ -229,13 +250,12 @@ public final class GripLearner {
             }
 
             // Keep a slow-moving baseline size for pre-click calibration.
-            if stepDist < 0.02 && !buttonIsDown {
-                state.baselineSize = state.baselineSize * 0.85 + touch.size * 0.15
+            if stepDistSq < 0.0004 && !buttonIsDown {
+                tracked[i].baselineSize = tracked[i].baselineSize * 0.85 + touch.size * 0.15
             }
-            state.lastX = touch.x
-            state.lastY = touch.y
-            state.lastSize = touch.size
-            tracked[touch.id] = state
+            tracked[i].lastX = touch.x
+            tracked[i].lastY = touch.y
+            tracked[i].lastSize = touch.size
         }
 
         return updated
@@ -261,8 +281,8 @@ public final class GripLearner {
         }
         profile.clickSamples += 1
 
-        if let state = tracked[primary.id] {
-            let jump = max(0, primary.size - state.baselineSize)
+        if let i = indexOfTracked(primary.id) {
+            let jump = max(0, primary.size - tracked[i].baselineSize)
             if jump >= 0.08 && primary.size >= 0.55 {
                 let alpha = profile.pressSamples < 15 ? 0.18 : 0.06
                 profile.pressSizePeakEMA = profile.pressSizePeakEMA * (1 - alpha) + primary.size * alpha

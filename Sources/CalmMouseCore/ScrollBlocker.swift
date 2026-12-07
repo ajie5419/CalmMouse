@@ -156,9 +156,15 @@ public final class ScrollBlocker {
     private var smoothY: Double = 0
     private var smoothInitialized = false
 
+    // Precomputed wrist-tilt trig (updated only when config changes, never per-event).
+    private var hasTilt = false
+    private var tiltCos: Double = 1.0
+    private var tiltSin: Double = 0.0
+
     public init(rules: RuleSet = RuleSet()) {
         self.rules = rules
         self.config = rules.base
+        updateTiltCache()
     }
 
     public convenience init(config: BlockerConfig) {
@@ -179,6 +185,18 @@ public final class ScrollBlocker {
 
     private func recomputeConfig() {
         config = rules.config(forBundleID: activeBundleID)
+        updateTiltCache()
+    }
+
+    private func updateTiltCache() {
+        hasTilt = abs(config.scrollTiltRadians) > 0.005
+        if hasTilt {
+            tiltCos = cos(config.scrollTiltRadians)
+            tiltSin = sin(config.scrollTiltRadians)
+        } else {
+            tiltCos = 1.0
+            tiltSin = 0.0
+        }
     }
 
     // MARK: Inputs
@@ -457,15 +475,12 @@ public final class ScrollBlocker {
             r.addModifiers = .control
         }
 
-        // Learned wrist tilt compensation: rotates natural slightly-angled vertical strokes
-        // straight so the user's comfortable grip scrolls cleanly along the true vertical axis.
+        // Learned wrist tilt compensation (uses precomputed trig — zero sin/cos on the hot path).
         var dx = e.deltaX
         var dy = e.deltaY
-        if abs(config.scrollTiltRadians) > 0.005, e.momentum == .none, (dx != 0 || dy != 0) {
-            let cosT = cos(config.scrollTiltRadians)
-            let sinT = sin(config.scrollTiltRadians)
-            let rotX = dx * cosT + dy * sinT
-            let rotY = -dx * sinT + dy * cosT
+        if hasTilt, e.momentum == .none, (dx != 0 || dy != 0) {
+            let rotX = dx * tiltCos + dy * tiltSin
+            let rotY = -dx * tiltSin + dy * tiltCos
             dx = rotX
             dy = rotY
             r.overrideDeltaX = dx
@@ -492,16 +507,21 @@ public final class ScrollBlocker {
                 smoothY = dy
                 smoothInitialized = true
             } else {
-                let mag = hypot(dx, dy)
-                // Full smoothing below 4 pt/frame, fading linearly to 0 at 18 pt/frame.
-                let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
-                let w = min(max(config.scrollSmoothing, 0.0), 1.0) * 0.65 * speedFactor
-                if w > 0.01 {
-                    let alpha = 1.0 - w
-                    smoothX = alpha * dx + w * smoothX
-                    smoothY = alpha * dy + w * smoothY
-                    r.overrideDeltaX = smoothX
-                    r.overrideDeltaY = smoothY
+                let magSq = dx * dx + dy * dy
+                if magSq < 324.0 { // 18^2: skip sqrt completely on fast flicks
+                    let mag = magSq.squareRoot()
+                    let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
+                    let w = min(max(config.scrollSmoothing, 0.0), 1.0) * 0.65 * speedFactor
+                    if w > 0.01 {
+                        let alpha = 1.0 - w
+                        smoothX = alpha * dx + w * smoothX
+                        smoothY = alpha * dy + w * smoothY
+                        r.overrideDeltaX = smoothX
+                        r.overrideDeltaY = smoothY
+                    } else {
+                        smoothX = dx
+                        smoothY = dy
+                    }
                 } else {
                     smoothX = dx
                     smoothY = dy

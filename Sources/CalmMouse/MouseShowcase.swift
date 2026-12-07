@@ -595,6 +595,7 @@ private struct MouseStageDrawing {
 
         let maxScroll = profile.scrollGrid.max() ?? 0
         let maxRest = profile.restingGrid.max() ?? 0
+        guard maxScroll > 0 || maxRest > 0 else { return }
 
         func toLid(_ x: Double, _ y: Double) -> (u: Double, v: Double) {
             let u = min(max((x - 0.5) * 1.9, -0.95), 0.95)
@@ -614,14 +615,14 @@ private struct MouseStageDrawing {
                 if maxScroll > 0, idx < profile.scrollGrid.count {
                     let norm = profile.scrollGrid[idx] / maxScroll
                     if norm >= 0.14 {
-                        let disc = path(camera.disc(u: u, v: v, radius: 0.24 + norm * 0.14, slide: slide, steps: 16), closed: true)
+                        let disc = path(camera.disc(u: u, v: v, radius: 0.24 + norm * 0.14, slide: slide, steps: 10), closed: true)
                         pen.fill(disc, NSColor.systemCyan, 0.08 + norm * 0.24)
                     }
                 }
                 if maxRest > 0, idx < profile.restingGrid.count {
                     let norm = profile.restingGrid[idx] / maxRest
                     if norm >= 0.14 {
-                        let disc = path(camera.disc(u: u, v: v, radius: 0.24 + norm * 0.14, slide: slide, steps: 16), closed: true)
+                        let disc = path(camera.disc(u: u, v: v, radius: 0.24 + norm * 0.14, slide: slide, steps: 10), closed: true)
                         pen.fill(disc, NSColor.systemOrange, 0.08 + norm * 0.26)
                     }
                 }

@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             GripProfileStore.shared.handleFrame(touches, at: t, baseEdgeMargin: self.settings.edgeRejectionMargin)
         }
         GripProfileStore.shared.onParametersUpdated = { [weak self] in
-            self?.applySettings()
+            self?.applyGripParameters()
         }
         LiveTouchMonitor.shared.onVisualizationChanged = { [weak self] _ in
             guard let self, AXIsProcessTrusted() else { return }
@@ -236,7 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pointerSpeed.apply()
     }
 
-    private func applySettings() {
+    /// Lightweight hot-path refresh for learned grip parameters only — avoids touching IOKit
+    /// pointer speeds, battery monitors, or device tables during active scrolling.
+    private func applyGripParameters() {
         let grip = GripProfileStore.shared
         grip.learner.learningEnabled = settings.gripLearningEnabled
         var rules = settings.ruleSet
@@ -257,10 +259,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         blocker.rules = rules
         tapRecognizer.config = tc
+        grip.refreshPublished(baseEdgeMargin: settings.edgeRejectionMargin)
+    }
+
+    private func applySettings() {
+        applyGripParameters()
         tapToClick.gestures.config = settings.gestureConfig
         tapToClick.preClick.enabled = settings.preClickScrollLock
         tap.jitterFilter.enabled = settings.clickAntiJitter
-        grip.refreshPublished(baseEdgeMargin: settings.edgeRejectionMargin)
         tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
         tap.mouseType = settings.mouseType
         tap.devices = settings.index

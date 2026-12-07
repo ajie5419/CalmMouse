@@ -60,6 +60,11 @@ final class TapController {
     private let armWindow: TimeInterval = 0.6
     /// Cursor samples for the "is the mouse moving" signal fed to the recognizer.
     private var lastCursorPosition: CGPoint?
+    /// Cached macOS Natural Scrolling preference (refreshed every 5s instead of 90x/sec).
+    private var cachedNaturalScroll: Bool = true
+    private var lastNaturalScrollCheck: TimeInterval = -.infinity
+    /// Tracks whether the previous Multitouch C callback was empty so idle frames skip main-queue hops.
+    fileprivate var lastCallbackWasEmpty = true
 
     private(set) var tapsPosted = 0
     private(set) var rightTapsPosted = 0
@@ -206,16 +211,21 @@ final class TapController {
                 onRestingHorizontalScroll?(hScroll)
             }
 
-            let cursor = CGEvent(source: nil)?.location
+            let needsCursor = recognizer.config.enabled || recognizer.dragActive
+            let cursor: CGPoint? = needsCursor ? CGEvent(source: nil)?.location : nil
             let cursorMoving: Bool
             if let cursor, let last = lastCursorPosition {
-                cursorMoving = hypot(cursor.x - last.x, cursor.y - last.y) > 1.5
+                let dx = cursor.x - last.x
+                let dy = cursor.y - last.y
+                cursorMoving = (dx * dx + dy * dy) > 2.25
             } else {
                 cursorMoving = false
             }
             lastCursorPosition = cursor
 
-            handle(recognizer.handleFrame(activeTouches, at: t, cursorMoving: cursorMoving))
+            if needsCursor || recognizer.config.threeFingerMiddleClick {
+                handle(recognizer.handleFrame(activeTouches, at: t, cursorMoving: cursorMoving))
+            }
             for action in gestures.handleFrame(activeTouches, at: t) {
                 performBrowserGesture(action)
             }
@@ -224,7 +234,9 @@ final class TapController {
                 lastTwoFingerSwipeSuppress = suppressing
                 onTwoFingerSwipeSuppressChanged?(suppressing)
             }
-            driveArmedDrag(cursor: cursor, at: t)
+            if recognizer.dragActive {
+                driveArmedDrag(cursor: cursor, at: t)
+            }
         }
     }
 
@@ -351,11 +363,15 @@ final class TapController {
     /// Synthesizes a smooth continuous horizontal scroll event when one finger rests on the
     /// Magic Mouse while another finger swipes horizontally.
     func postSyntheticHorizontalScroll(_ output: RestingHorizontalScrollOutput, scale: Double, reverse: Bool) {
-        let natural = (CFPreferencesCopyAppValue(
-            "com.apple.swipescrolldirection" as CFString,
-            kCFPreferencesAnyApplication
-        ) as? Bool) ?? true
-        let sign: Double = (natural ? 1.0 : -1.0) * (reverse ? -1.0 : 1.0)
+        let now = MachTime.now()
+        if now - lastNaturalScrollCheck >= 5.0 {
+            lastNaturalScrollCheck = now
+            cachedNaturalScroll = (CFPreferencesCopyAppValue(
+                "com.apple.swipescrolldirection" as CFString,
+                kCFPreferencesAnyApplication
+            ) as? Bool) ?? true
+        }
+        let sign: Double = (cachedNaturalScroll ? 1.0 : -1.0) * (reverse ? -1.0 : 1.0)
         let pointsPerUnit = 520.0
 
         let phaseRaw: Int64
@@ -502,6 +518,13 @@ private let frameCallback: Multitouch.FrameCallback = { _, rawTouches, count, ti
                 size: Double(t.size)
             ))
         }
+    }
+    // Skip consecutive empty frames while fingers are off the mouse to avoid 90Hz idle main-queue hops.
+    if samples.isEmpty {
+        if controller.lastCallbackWasEmpty { return 0 }
+        controller.lastCallbackWasEmpty = true
+    } else {
+        controller.lastCallbackWasEmpty = false
     }
     // Ignore the frame's own timestamp: the recognizer compares touch times against button and
     // scroll times stamped from CGEvents (mach ticks → seconds). Stamping here with the same

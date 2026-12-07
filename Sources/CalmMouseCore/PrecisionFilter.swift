@@ -13,45 +13,56 @@ public final class PreClickDetector {
     public var maxMove: Double = 0.035
 
     private struct Sample {
+        var id: Int
         var x: Double
         var y: Double
         var size: Double
     }
 
-    private var previous: [Int: Sample] = [:]
+    /// Tiny reused array (Magic Mouse has <= 5 fingers) — zero heap allocations per frame.
+    private var previous: [Sample] = []
+    private var scratch: [Sample] = []
 
-    public init() {}
+    public init() {
+        previous.reserveCapacity(6)
+        scratch.reserveCapacity(6)
+    }
 
     public func reset() {
-        previous.removeAll()
+        previous.removeAll(keepingCapacity: true)
     }
 
     /// Returns true if any finger on the surface shows an imminent physical-press signature.
     public func detect(_ touches: [TouchSample]) -> Bool {
         guard enabled else {
-            previous.removeAll()
+            if !previous.isEmpty { previous.removeAll(keepingCapacity: true) }
+            return false
+        }
+        if touches.isEmpty {
+            if !previous.isEmpty { previous.removeAll(keepingCapacity: true) }
             return false
         }
 
         var triggered = false
         var anyMoving = false
-        var next: [Int: Sample] = [:]
-        next.reserveCapacity(touches.count)
+        let maxMoveSq = maxMove * maxMove
+        scratch.removeAll(keepingCapacity: true)
 
         for touch in touches {
-            if let prev = previous[touch.id] {
-                let dist = hypot(touch.x - prev.x, touch.y - prev.y)
-                if dist > maxMove {
+            for prev in previous where prev.id == touch.id {
+                let dx = touch.x - prev.x
+                let dy = touch.y - prev.y
+                let distSq = dx * dx + dy * dy
+                if distSq > maxMoveSq {
                     anyMoving = true
-                }
-                let deltaSize = touch.size - prev.size
-                if dist <= maxMove && touch.size >= minPressSize && deltaSize >= sizeJumpThreshold {
+                } else if touch.size >= minPressSize && (touch.size - prev.size) >= sizeJumpThreshold {
                     triggered = true
                 }
+                break
             }
-            next[touch.id] = Sample(x: touch.x, y: touch.y, size: touch.size)
+            scratch.append(Sample(id: touch.id, x: touch.x, y: touch.y, size: touch.size))
         }
-        previous = next
+        swap(&previous, &scratch)
         return triggered && !anyMoving
     }
 }
@@ -79,10 +90,14 @@ public final class RestingFingerHorizontalScroll {
 
     private var buttonIsDown = false
     private var active = false
-    private var movingID: Int?
-    private var restingID: Int?
-    private var origins: [Int: (x: Double, y: Double)] = [:]
-    private var lastPos: [Int: (x: Double, y: Double)] = [:]
+    private var hasPair = false
+    private var id0: Int = 0
+    private var id1: Int = 0
+    private var orig0X: Double = 0, orig0Y: Double = 0
+    private var orig1X: Double = 0, orig1Y: Double = 0
+    private var last0X: Double = 0, last0Y: Double = 0
+    private var last1X: Double = 0, last1Y: Double = 0
+    private var movingIsFirst = true
     private var lastNativeHorizontalAt: TimeInterval = -.infinity
 
     public init() {}
@@ -98,14 +113,12 @@ public final class RestingFingerHorizontalScroll {
 
     public func reset() {
         active = false
-        movingID = nil
-        restingID = nil
-        origins.removeAll()
-        lastPos.removeAll()
+        hasPair = false
     }
 
     public func handleFrame(_ touches: [TouchSample], at t: TimeInterval) -> RestingHorizontalScrollOutput? {
         guard enabled, !buttonIsDown, touches.count == 2 else {
+            if !active && !hasPair { return nil }
             let wasActive = active
             reset()
             return wasActive ? .ended : nil
@@ -113,27 +126,42 @@ public final class RestingFingerHorizontalScroll {
 
         // Native driver is already emitting horizontal scroll — let it handle scrolling.
         if t - lastNativeHorizontalAt <= 0.08 {
+            if !active && !hasPair { return nil }
             let wasActive = active
             reset()
             return wasActive ? .ended : nil
         }
 
-        let t0 = touches[0], t1 = touches[1]
+        let raw0 = touches[0], raw1 = touches[1]
+
+        // Match touches to our tracked (id0, id1) pair without heap allocations.
+        let t0: TouchSample
+        let t1: TouchSample
+        if hasPair && raw0.id == id0 && raw1.id == id1 {
+            t0 = raw0; t1 = raw1
+        } else if hasPair && raw0.id == id1 && raw1.id == id0 {
+            t0 = raw1; t1 = raw0
+        } else {
+            let wasActive = active
+            active = false
+            hasPair = true
+            id0 = raw0.id; id1 = raw1.id
+            orig0X = raw0.x; orig0Y = raw0.y
+            orig1X = raw1.x; orig1Y = raw1.y
+            last0X = raw0.x; last0Y = raw0.y
+            last1X = raw1.x; last1Y = raw1.y
+            return wasActive ? .ended : nil
+        }
+
+        let step0X = t0.x - last0X, step0Y = t0.y - last0Y
+        let step1X = t1.x - last1X, step1Y = t1.y - last1Y
+        last0X = t0.x; last0Y = t0.y
+        last1X = t1.x; last1Y = t1.y
 
         if active {
-            guard let mID = movingID, let rID = restingID,
-                  let mover = touches.first(where: { $0.id == mID }),
-                  let rester = touches.first(where: { $0.id == rID }),
-                  let prevMover = lastPos[mID],
-                  let prevRester = lastPos[rID] else {
-                reset()
-                return .ended
-            }
-            let stepMoverX = mover.x - prevMover.x
-            let stepResterX = rester.x - prevRester.x
-            let stepResterY = rester.y - prevRester.y
-            lastPos[mID] = (mover.x, mover.y)
-            lastPos[rID] = (rester.x, rester.y)
+            let stepMoverX = movingIsFirst ? step0X : step1X
+            let stepResterX = movingIsFirst ? step1X : step0X
+            let stepResterY = movingIsFirst ? step1Y : step0Y
 
             // If the resting finger suddenly moves in the same horizontal direction (user started
             // a two-finger Space swipe), yield cleanly.
@@ -144,42 +172,28 @@ public final class RestingFingerHorizontalScroll {
             return .changed(deltaX: stepMoverX)
         }
 
-        // Not active yet: track origins for this two-finger pair.
-        if origins[t0.id] == nil || origins[t1.id] == nil {
-            origins = [t0.id: (t0.x, t0.y), t1.id: (t1.x, t1.y)]
-            lastPos = origins
-            return nil
-        }
+        let dx0 = t0.x - orig0X, dy0 = t0.y - orig0Y
+        let dx1 = t1.x - orig1X, dy1 = t1.y - orig1Y
+        let dist0 = (dx0 * dx0 + dy0 * dy0).squareRoot()
+        let dist1 = (dx1 * dx1 + dy1 * dy1).squareRoot()
 
-        guard let o0 = origins[t0.id], let o1 = origins[t1.id] else { return nil }
-        let dx0 = t0.x - o0.x, dy0 = t0.y - o0.y
-        let dx1 = t1.x - o1.x, dy1 = t1.y - o1.y
-        let dist0 = hypot(dx0, dy0)
-        let dist1 = hypot(dx1, dy1)
-
-        func matches(mover: TouchSample, mDx: Double, mDy: Double, resterDist: Double) -> Bool {
+        @inline(__always)
+        func matches(mDx: Double, mDy: Double, resterDist: Double) -> Bool {
             let absX = abs(mDx)
             guard absX >= startThreshold else { return false }
             guard absX >= abs(mDy) * horizontalRatio else { return false }
             return resterDist <= restingMaxTravel || absX >= resterDist * 3.0
         }
 
-        let prev0 = lastPos[t0.id] ?? o0
-        let prev1 = lastPos[t1.id] ?? o1
-        lastPos[t0.id] = (t0.x, t0.y)
-        lastPos[t1.id] = (t1.x, t1.y)
-
-        if matches(mover: t0, mDx: dx0, mDy: dy0, resterDist: dist1) {
+        if matches(mDx: dx0, mDy: dy0, resterDist: dist1) {
             active = true
-            movingID = t0.id
-            restingID = t1.id
-            return .began(deltaX: t0.x - prev0.x)
+            movingIsFirst = true
+            return .began(deltaX: step0X)
         }
-        if matches(mover: t1, mDx: dx1, mDy: dy1, resterDist: dist0) {
+        if matches(mDx: dx1, mDy: dy1, resterDist: dist0) {
             active = true
-            movingID = t1.id
-            restingID = t0.id
-            return .began(deltaX: t1.x - prev1.x)
+            movingIsFirst = false
+            return .began(deltaX: step1X)
         }
 
         return nil
@@ -200,42 +214,65 @@ public final class EdgeRejectionFilter {
         set { leftMargin = newValue; rightMargin = newValue }
     }
 
-    private var rejectedIDs: Set<Int> = []
-    private var seenIDs: Set<Int> = []
+    /// Tiny reused arrays (<= 5 fingers) — zero heap allocations on the 90Hz hot path.
+    private var rejectedIDs: [Int] = []
+    private var seenIDs: [Int] = []
 
     public init(margin: Double = 0.06) {
         self.leftMargin = margin
         self.rightMargin = margin
+        rejectedIDs.reserveCapacity(6)
+        seenIDs.reserveCapacity(6)
     }
 
     public func reset() {
-        rejectedIDs.removeAll()
-        seenIDs.removeAll()
+        rejectedIDs.removeAll(keepingCapacity: true)
+        seenIDs.removeAll(keepingCapacity: true)
     }
 
     /// Filters out edge-originated grip touches and reports whether *only* edge touches are present.
     public func filter(_ touches: [TouchSample]) -> (touches: [TouchSample], edgeOnly: Bool) {
         guard leftMargin > 0.001 || rightMargin > 0.001 else {
-            reset()
+            if !seenIDs.isEmpty { reset() }
+            return (touches, false)
+        }
+        if touches.isEmpty {
+            if !seenIDs.isEmpty { reset() }
             return (touches, false)
         }
 
-        let currentIDs = Set(touches.map(\.id))
-        rejectedIDs.formIntersection(currentIDs)
-        seenIDs.formIntersection(currentIDs)
+        @inline(__always)
+        func touchesContain(_ id: Int) -> Bool {
+            for t in touches where t.id == id { return true }
+            return false
+        }
 
+        if !rejectedIDs.isEmpty {
+            rejectedIDs.removeAll { !touchesContain($0) }
+        }
+        if !seenIDs.isEmpty {
+            seenIDs.removeAll { !touchesContain($0) }
+        }
+
+        let rightBound = 1.0 - rightMargin
         for touch in touches {
             if !seenIDs.contains(touch.id) {
-                seenIDs.insert(touch.id)
-                if touch.x < leftMargin || touch.x > (1.0 - rightMargin) {
-                    rejectedIDs.insert(touch.id)
+                seenIDs.append(touch.id)
+                if touch.x < leftMargin || touch.x > rightBound {
+                    rejectedIDs.append(touch.id)
                 }
             }
         }
 
+        // Fast path (99% of frames): no rejected touches -> return input array directly with zero copy!
+        if rejectedIDs.isEmpty {
+            return (touches, false)
+        }
+        if rejectedIDs.count >= touches.count {
+            return ([], true)
+        }
         let accepted = touches.filter { !rejectedIDs.contains($0.id) }
-        let edgeOnly = !touches.isEmpty && accepted.isEmpty
-        return (accepted, edgeOnly)
+        return (accepted, accepted.isEmpty)
     }
 }
 
