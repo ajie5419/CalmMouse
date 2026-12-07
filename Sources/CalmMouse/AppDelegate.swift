@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         tapToClick.onPreClickDetected = { [weak self] in
             guard let self, self.settings.enabled, self.settings.preClickScrollLock else { return }
-            self.blocker.suppressExternally(until: MachTime.now() + 0.09)
+            self.blocker.suppressPreClick(until: MachTime.now() + 0.09)
         }
         tapToClick.onRestingHorizontalScroll = { [weak self] output in
             guard let self, self.settings.enabled else { return }

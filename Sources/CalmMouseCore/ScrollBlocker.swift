@@ -124,6 +124,10 @@ public final class ScrollBlocker {
     /// Edge palm/grip rejection: true while *only* edge-graze touches are on the surface.
     public var edgeSuppressActive = false
     private var externalSuppressUntil: TimeInterval = 0
+    /// Pre-click scroll lock: prevents a *new* accidental scroll from starting while a finger
+    /// presses down, without ever killing momentum from a scroll that just finished.
+    private var preClickSuppressUntil: TimeInterval = 0
+    private var lastMomentumKillReason: String = "none"
 
     // Gesture bookkeeping.
     private enum Visible { case mayBegin, began }
@@ -238,13 +242,20 @@ public final class ScrollBlocker {
     public func debugSnapshot(at t: TimeInterval) -> String {
         "buttons=\(buttonsDown.count) graceRemainingMs=\(Int(max(0, blockUntil - t) * 1000)) " +
         "suppressingGesture=\(suppressingGesture) suppressingMomentum=\(suppressingMomentum) " +
-        "blocking=\(isBlocking(at: t))"
+        "blocking=\(isBlocking(at: t)) lastMomentumKill=\(lastMomentumKillReason)"
     }
 
     /// Hold scrolling still until `t` (e.g. right after a two-finger browser swipe fires, so the
     /// flick's trailing momentum never scrolls the newly switched tab).
     public func suppressExternally(until t: TimeInterval) {
         externalSuppressUntil = max(externalSuppressUntil, t)
+    }
+
+    /// Hold *new* scroll gestures still until `t` when fingertip pressure surges before a click.
+    /// Does not abort an already-active scroll or kill its momentum (a real click's `mouseDown`
+    /// handles stopping momentum 25ms later if the user actually clicks).
+    public func suppressPreClick(until t: TimeInterval) {
+        preClickSuppressUntil = max(preClickSuppressUntil, t)
     }
 
     public func isBlocking(at t: TimeInterval) -> Bool {
@@ -285,15 +296,15 @@ public final class ScrollBlocker {
 
     private func handleGesture(_ e: ScrollEvent) -> ScrollDecision {
         let blocking = isBlocking(at: e.timestamp)
-        // Edge-only grip suppression only blocks a NEW gesture from starting; it must never
-        // abort an already-visible scroll whose finger just lifted (leaving a gripping thumb
-        // on the side edge) or kill its trailing momentum.
-        let edgeBlocksNew = edgeSuppressActive && visible == nil
+        // Edge-only grip suppression and pre-click pressure lock only block a NEW gesture from
+        // starting; they must never abort an already-visible scroll whose finger just lifted
+        // (transferring hand weight to a resting finger) or kill its trailing momentum.
+        let softBlocksNew = (edgeSuppressActive || e.timestamp < preClickSuppressUntil) && visible == nil
 
         switch e.phase {
         case .mayBegin:
             beginNewGesture()
-            if blocking || edgeBlocksNew {
+            if blocking || softBlocksNew {
                 suppressingGesture = true
                 return .drop
             }
@@ -304,7 +315,7 @@ public final class ScrollBlocker {
             // `began` unambiguously starts a gesture. Unless we passed a `mayBegin` for this very
             // gesture, reset — this also recovers if a previous gesture's `ended` got lost.
             if visible != .mayBegin { beginNewGesture() }
-            if blocking || edgeBlocksNew {
+            if blocking || softBlocksNew {
                 return suppressVisibleGesture(e)
             }
             return passGesture(e)
@@ -330,12 +341,14 @@ public final class ScrollBlocker {
             if suppressingGesture {
                 suppressingGesture = false
                 suppressingMomentum = true // any momentum tail belongs to the swallowed gesture
+                lastMomentumKillReason = "suppressedGesture"
                 return .drop
             }
             if !deadZonePassed {
                 // The whole gesture stayed inside the dead zone; apps never saw it start.
                 deadZonePassed = true
                 suppressingMomentum = true
+                lastMomentumKillReason = "deadZone"
                 visible = nil
                 return .drop
             }
@@ -381,6 +394,7 @@ public final class ScrollBlocker {
 
         if isBlocking(at: e.timestamp) {
             // A click landed while the page was coasting: stop the coast.
+            lastMomentumKillReason = externalSuppressActive ? "browserSwipe" : (e.timestamp < externalSuppressUntil ? "externalTimer" : "buttonOrGrace")
             if e.momentum == .began {
                 suppressingMomentum = true
                 return .drop
