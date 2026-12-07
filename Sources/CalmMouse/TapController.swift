@@ -18,6 +18,7 @@ final class TapController {
     static let syntheticClickTag: Int64 = 0x476D_546B // "GmTk"
 
     private let recognizer: TapRecognizer
+    let gestures: GestureRecognizer
     private let log = Logger(subsystem: "com.mose.app", category: "tap-to-click")
 
     private var devices: [Multitouch.DeviceRef] = []
@@ -64,17 +65,19 @@ final class TapController {
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click (or three-finger middle-click, or live touch visualization) listens to the Magic Mouse.
+    /// Tap to click (or three-finger middle-click, browser gestures, or live touch visualization) listens to the Magic Mouse.
     static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
+                          browserGestures: Bool = false,
                           liveVisualization: Bool = false, mouseType: MouseTypeSetting) -> Bool {
         if liveVisualization && mouseType != .wheelMouse { return true }
-        return enabled && (tapToClick || threeFingerMiddleClick) && mouseType != .wheelMouse
+        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
 
-    init(recognizer: TapRecognizer) {
+    init(recognizer: TapRecognizer, gestures: GestureRecognizer = GestureRecognizer()) {
         self.recognizer = recognizer
+        self.gestures = gestures
         TapController.shared = self
     }
 
@@ -97,6 +100,7 @@ final class TapController {
         detachDevices()
         endDragIfActive()
         recognizer.reset()
+        gestures.reset()
     }
 
     private func attachDevices() {
@@ -135,6 +139,7 @@ final class TapController {
     // MARK: Context from the event tap (main thread)
 
     func physicalButton(isDown: Bool, at t: TimeInterval) {
+        gestures.physicalButton(isDown: isDown, at: t)
         handle(recognizer.physicalButton(isDown: isDown, at: t))
     }
 
@@ -161,6 +166,9 @@ final class TapController {
             lastCursorPosition = cursor
 
             handle(recognizer.handleFrame(touches, at: t, cursorMoving: cursorMoving))
+            for action in gestures.handleFrame(touches, at: t) {
+                performBrowserGesture(action)
+            }
             driveArmedDrag(cursor: cursor, at: t)
         }
     }
@@ -283,6 +291,36 @@ final class TapController {
         up.post(tap: .cghidEventTap)
         middleTapsPosted += 1
         log.info("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
+    }
+
+    private func performBrowserGesture(_ action: BrowserGestureAction) {
+        guard action != .none else { return }
+        if gestures.config.browsersOnly {
+            let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            guard BrowserApps.isBrowser(frontBundle) else { return }
+        }
+        // macOS virtual keycodes (HIToolbox/Events.h)
+        let (keyCode, flags): (CGKeyCode, CGEventFlags)
+        switch action {
+        case .none: return
+        case .closeTab:        (keyCode, flags) = (13, .maskCommand)                    // ⌘W
+        case .reopenClosedTab: (keyCode, flags) = (17, [.maskCommand, .maskShift])      // ⇧⌘T
+        case .previousTab:     (keyCode, flags) = (48, [.maskControl, .maskShift])      // ⌃⇧Tab
+        case .nextTab:         (keyCode, flags) = (48, .maskControl)                    // ⌃Tab
+        case .newTab:          (keyCode, flags) = (17, .maskCommand)                    // ⌘T
+        case .reloadPage:      (keyCode, flags) = (15, .maskCommand)                    // ⌘R
+        case .back:            (keyCode, flags) = (33, .maskCommand)                    // ⌘[
+        case .forward:         (keyCode, flags) = (30, .maskCommand)                    // ⌘]
+        }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.localEventsSuppressionInterval = 0
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else { return }
+        down.flags = flags
+        up.flags = flags
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        log.info("browser gesture → \(action.rawValue)")
     }
 
     private func postRightClick() {

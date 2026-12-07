@@ -164,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // so tap-to-click rides the same lifecycle.
         if TapController.shouldRun(enabled: settings.enabled, tapToClick: settings.tapToClick,
                                    threeFingerMiddleClick: settings.threeFingerMiddleClick,
+                                   browserGestures: settings.gestureConfig.hasAnyAction,
                                    liveVisualization: LiveTouchMonitor.shared.isVisualizing,
                                    mouseType: settings.mouseType) {
             tapToClick.start()
@@ -188,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applySettings() {
         blocker.rules = settings.ruleSet
         tapRecognizer.config = settings.tapConfig
+        tapToClick.gestures.config = settings.gestureConfig
         tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
         tap.mouseType = settings.mouseType
         tap.devices = settings.index

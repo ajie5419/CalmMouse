@@ -782,7 +782,10 @@ private struct MagicMouseForm: View {
                 }
             }
 
-            if TapController.isSupported { tapSection }
+            if TapController.isSupported {
+                tapSection
+                browserGesturesSection
+            }
 
             Section {
                 if showFineTuning { fineTuningRows }
@@ -865,6 +868,42 @@ private struct MagicMouseForm: View {
                              caption: L("Only taps near the front count.\nYour grip can't click by accident.")) {
                     Toggle("Front of the mouse only", isOn: $settings.tapZoneEnabled)
                 }
+            }
+        }
+    }
+
+    private var browserGesturesSection: some View {
+        Section("Browser Gestures") {
+            ExplainedRow(caption: L("Use multi-finger gestures to switch\nor close tabs without a plugin.")) {
+                Toggle("Enable browser gestures", isOn: $settings.browserGesturesEnabled)
+            }
+            if settings.browserGesturesEnabled {
+                ExplainedRow(caption: L("Only fires in web browsers so other\napps never close by accident.")) {
+                    Toggle("Web browsers only", isOn: $settings.browserGesturesBrowsersOnly)
+                }
+                ExplainedRow(caption: L("Double-tap with two fingers.\nTurn off macOS Mission Control double-tap\nin System Settings → Mouse.")) {
+                    gesturePicker("Two-finger double-tap", selection: $settings.twoFingerDoubleTapAction)
+                }
+                ExplainedRow(caption: L("Swipe left with three fingers.")) {
+                    gesturePicker("Three-finger swipe left", selection: $settings.threeFingerSwipeLeftAction)
+                }
+                ExplainedRow(caption: L("Swipe right with three fingers.")) {
+                    gesturePicker("Three-finger swipe right", selection: $settings.threeFingerSwipeRightAction)
+                }
+                ExplainedRow(caption: L("Swipe forward with three fingers.")) {
+                    gesturePicker("Three-finger swipe up", selection: $settings.threeFingerSwipeUpAction)
+                }
+                ExplainedRow(caption: L("Swipe back with three fingers.")) {
+                    gesturePicker("Three-finger swipe down", selection: $settings.threeFingerSwipeDownAction)
+                }
+            }
+        }
+    }
+
+    private func gesturePicker(_ title: LocalizedStringKey, selection: Binding<BrowserGestureAction>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(BrowserGestureAction.allCases, id: \.self) { action in
+                Text(LocalizedStringKey(action.label)).tag(action)
             }
         }
     }

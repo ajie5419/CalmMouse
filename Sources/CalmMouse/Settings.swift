@@ -46,6 +46,13 @@ final class Settings: ObservableObject {
         static let magicMouseTrackingSpeed = "magicMouseTrackingSpeed"
         static let disableMagicMouseAcceleration = "disableMagicMouseAcceleration"
         static let liveTouchOverlay = "liveTouchOverlay"
+        static let browserGesturesEnabled = "browserGesturesEnabled"
+        static let browserGesturesBrowsersOnly = "browserGesturesBrowsersOnly"
+        static let twoFingerDoubleTapAction = "twoFingerDoubleTapAction"
+        static let threeFingerSwipeLeftAction = "threeFingerSwipeLeftAction"
+        static let threeFingerSwipeRightAction = "threeFingerSwipeRightAction"
+        static let threeFingerSwipeUpAction = "threeFingerSwipeUpAction"
+        static let threeFingerSwipeDownAction = "threeFingerSwipeDownAction"
         static let customPresets = "customPresets"
         static let onboardingCompleted = "onboardingCompleted"
         static let accessibilityPromptShown = "accessibilityPromptShown"
@@ -149,6 +156,13 @@ final class Settings: ObservableObject {
     @Published var magicMouseTrackingSpeed: Double { didSet { d.set(magicMouseTrackingSpeed, forKey: Key.magicMouseTrackingSpeed); changed() } }
     @Published var disableMagicMouseAcceleration: Bool { didSet { d.set(disableMagicMouseAcceleration, forKey: Key.disableMagicMouseAcceleration); changed() } }
     @Published var liveTouchOverlay: Bool { didSet { d.set(liveTouchOverlay, forKey: Key.liveTouchOverlay); changed() } }
+    @Published var browserGesturesEnabled: Bool { didSet { d.set(browserGesturesEnabled, forKey: Key.browserGesturesEnabled); changed() } }
+    @Published var browserGesturesBrowsersOnly: Bool { didSet { d.set(browserGesturesBrowsersOnly, forKey: Key.browserGesturesBrowsersOnly); changed() } }
+    @Published var twoFingerDoubleTapAction: BrowserGestureAction { didSet { d.set(twoFingerDoubleTapAction.rawValue, forKey: Key.twoFingerDoubleTapAction); changed() } }
+    @Published var threeFingerSwipeLeftAction: BrowserGestureAction { didSet { d.set(threeFingerSwipeLeftAction.rawValue, forKey: Key.threeFingerSwipeLeftAction); changed() } }
+    @Published var threeFingerSwipeRightAction: BrowserGestureAction { didSet { d.set(threeFingerSwipeRightAction.rawValue, forKey: Key.threeFingerSwipeRightAction); changed() } }
+    @Published var threeFingerSwipeUpAction: BrowserGestureAction { didSet { d.set(threeFingerSwipeUpAction.rawValue, forKey: Key.threeFingerSwipeUpAction); changed() } }
+    @Published var threeFingerSwipeDownAction: BrowserGestureAction { didSet { d.set(threeFingerSwipeDownAction.rawValue, forKey: Key.threeFingerSwipeDownAction); changed() } }
     /// nil until the user has chosen a speed for the Magic Mouse.
     var chosenMagicMouseTrackingSpeed: Double? { d.object(forKey: Key.magicMouseTrackingSpeed) == nil ? nil : magicMouseTrackingSpeed }
 
@@ -185,6 +199,13 @@ final class Settings: ObservableObject {
             Key.reverseMagicMouseScroll: false,
             Key.disableMagicMouseAcceleration: false,
             Key.liveTouchOverlay: true,
+            Key.browserGesturesEnabled: true,
+            Key.browserGesturesBrowsersOnly: true,
+            Key.twoFingerDoubleTapAction: BrowserGestureAction.closeTab.rawValue,
+            Key.threeFingerSwipeLeftAction: BrowserGestureAction.previousTab.rawValue,
+            Key.threeFingerSwipeRightAction: BrowserGestureAction.nextTab.rawValue,
+            Key.threeFingerSwipeUpAction: BrowserGestureAction.reopenClosedTab.rawValue,
+            Key.threeFingerSwipeDownAction: BrowserGestureAction.none.rawValue,
         ])
         loading = true
         enabled = d.bool(forKey: Key.enabled)
@@ -218,6 +239,13 @@ final class Settings: ObservableObject {
         magicMouseTrackingSpeed = d.double(forKey: Key.magicMouseTrackingSpeed)
         disableMagicMouseAcceleration = d.bool(forKey: Key.disableMagicMouseAcceleration)
         liveTouchOverlay = d.bool(forKey: Key.liveTouchOverlay)
+        browserGesturesEnabled = d.bool(forKey: Key.browserGesturesEnabled)
+        browserGesturesBrowsersOnly = d.bool(forKey: Key.browserGesturesBrowsersOnly)
+        twoFingerDoubleTapAction = BrowserGestureAction(rawValue: d.string(forKey: Key.twoFingerDoubleTapAction) ?? "") ?? .closeTab
+        threeFingerSwipeLeftAction = BrowserGestureAction(rawValue: d.string(forKey: Key.threeFingerSwipeLeftAction) ?? "") ?? .previousTab
+        threeFingerSwipeRightAction = BrowserGestureAction(rawValue: d.string(forKey: Key.threeFingerSwipeRightAction) ?? "") ?? .nextTab
+        threeFingerSwipeUpAction = BrowserGestureAction(rawValue: d.string(forKey: Key.threeFingerSwipeUpAction) ?? "") ?? .reopenClosedTab
+        threeFingerSwipeDownAction = BrowserGestureAction(rawValue: d.string(forKey: Key.threeFingerSwipeDownAction) ?? "") ?? .none
         modifierActions = Settings.loadModifierActions(d)
         appRules = Settings.loadAppRules(d)
         customPresets = Settings.loadCustomPresets(d)
@@ -256,6 +284,18 @@ final class Settings: ObservableObject {
 
     func setTypeOverride(_ type: MouseTypeSetting, key: String, name: String) {
         deviceTypeOverrides[key] = TypeOverride(name: name, type: type, updatedAt: Date())
+    }
+
+    var gestureConfig: GestureConfig {
+        var c = GestureConfig()
+        c.enabled = browserGesturesEnabled
+        c.browsersOnly = browserGesturesBrowsersOnly
+        c.twoFingerDoubleTap = twoFingerDoubleTapAction
+        c.threeFingerSwipeLeft = threeFingerSwipeLeftAction
+        c.threeFingerSwipeRight = threeFingerSwipeRightAction
+        c.threeFingerSwipeUp = threeFingerSwipeUpAction
+        c.threeFingerSwipeDown = threeFingerSwipeDownAction
+        return c
     }
 
     var tapConfig: TapConfig {
