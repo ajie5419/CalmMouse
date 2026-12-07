@@ -64,10 +64,11 @@ final class TapController {
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click (or three-finger middle-click) listens to the Magic Mouse.
+    /// Tap to click (or three-finger middle-click, or live touch visualization) listens to the Magic Mouse.
     static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
-                          mouseType: MouseTypeSetting) -> Bool {
-        enabled && (tapToClick || threeFingerMiddleClick) && mouseType != .wheelMouse
+                          liveVisualization: Bool = false, mouseType: MouseTypeSetting) -> Bool {
+        if liveVisualization && mouseType != .wheelMouse { return true }
+        return enabled && (tapToClick || threeFingerMiddleClick) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
@@ -148,6 +149,7 @@ final class TapController {
             framesReceived += 1
             touchesSeen += touches.count
             activeTouchCount = touches.count
+            LiveTouchMonitor.shared.update(touches: touches, at: t)
 
             let cursor = CGEvent(source: nil)?.location
             let cursorMoving: Bool

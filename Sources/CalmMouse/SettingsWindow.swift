@@ -739,6 +739,9 @@ private struct MagicMouseForm: View {
                     SliderRow("Tracking speed", value: $settings.magicMouseTrackingSpeed, in: -1...1,
                               step: 0.25, from: "Slow", to: "Fast")
                 }
+                ExplainedRow(caption: L("Linear cursor movement for precision.\nTrackpad acceleration stays untouched.")) {
+                    Toggle("Disable pointer acceleration", isOn: $settings.disableMagicMouseAcceleration)
+                }
             }
 
             Section("Scrolling") {
@@ -757,6 +760,21 @@ private struct MagicMouseForm: View {
                 ExplainedRow(preview: .momentum(on: settings.momentumEnabled),
                              caption: L("On: the page glides after a swipe.\nOff: it stops when your finger does.")) {
                     Toggle("Keep gliding after a swipe", isOn: $settings.momentumEnabled)
+                }
+                if settings.momentumEnabled {
+                    ExplainedRow(preview: .momentum(on: true),
+                                 caption: L("How long the page keeps gliding\nafter your finger lifts.")) {
+                        SliderRow("Glide length", value: $settings.momentumDecay, in: 0...1, step: 0.05,
+                                  reading: settings.momentumDecay <= 0.01 ? L("Off") : "\(Int((settings.momentumDecay * 100).rounded()))%")
+                    }
+                }
+                ExplainedRow(caption: L("Multiplies Magic Mouse scroll distance.\n1.0× matches macOS default.")) {
+                    SliderRow("Scroll speed", value: $settings.scrollSpeed, in: 0.25...3.0, step: 0.05,
+                              reading: String(format: "%.2g×", settings.scrollSpeed))
+                }
+                ExplainedRow(caption: L("Flat: steady precision on fast flicks.\nBoost: fast flicks travel further.")) {
+                    SliderRow("Scroll acceleration", value: $settings.scrollAcceleration, in: 0.5...2.0, step: 0.05,
+                              from: "Flat", to: "Boost")
                 }
                 ExplainedRow(preview: .reverseScroll(on: settings.reverseMagicMouseScroll),
                              caption: L("Flips only the Magic Mouse.\nThe trackpad stays as it is.")) {
@@ -811,6 +829,9 @@ private struct MagicMouseForm: View {
         Section("Clicking") {
             ExplainedRow(caption: L("Tap with three fingers to middle-click.\nWorks even when Tap to click is off.")) {
                 Toggle("Three-finger middle click", isOn: $settings.threeFingerMiddleClick)
+            }
+            ExplainedRow(caption: L("Shows live fingertips, swipe trails\nand the tap area on the mouse model.")) {
+                Toggle("Live touch overlay", isOn: $settings.liveTouchOverlay)
             }
             ExplainedRow(preview: .tapToClick,
                          caption: L("A light tap clicks.\nPressing the mouse still works.")) {

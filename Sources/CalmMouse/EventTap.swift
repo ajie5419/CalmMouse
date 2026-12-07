@@ -345,6 +345,11 @@ final class EventTap {
             lineX = -lineX; lineY = -lineY
             fixedX = -fixedX; fixedY = -fixedY
         }
+        if abs(r.scale - 1.0) > 1e-6 {
+            pointX *= r.scale; pointY *= r.scale
+            lineX *= r.scale; lineY *= r.scale
+            fixedX *= r.scale; fixedY *= r.scale
+        }
         if r.zeroX { pointX = 0; lineX = 0; fixedX = 0 }
         if r.zeroY { pointY = 0; lineY = 0; fixedY = 0 }
 

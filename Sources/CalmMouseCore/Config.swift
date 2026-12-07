@@ -72,6 +72,14 @@ public struct BlockerConfig: Equatable, Sendable, Codable {
 
     /// Drop the coasting tail after a Magic Mouse flick (macOS's own setting is system-wide).
     public var momentumEnabled: Bool = true
+    /// Smooth momentum tail length: 0 = off, 1 = full macOS coasting. Values in between
+    /// attenuate the coasting tail smoothly over time.
+    public var momentumDecay: Double = 1.0
+    /// Magic Mouse scroll speed multiplier (0.25...3.0, 1.0 = macOS default).
+    public var scrollSpeed: Double = 1.0
+    /// Magic Mouse scroll acceleration curve exponent (0.5...2.0, 1.0 = macOS default).
+    /// Below 1.0 flattens fast flicks for precision; above 1.0 boosts fast flicks.
+    public var scrollAcceleration: Double = 1.0
 
     /// Ignore sideways scrolling from the Magic Mouse completely.
     public var blockHorizontalScroll: Bool = false
@@ -97,8 +105,8 @@ public struct BlockerConfig: Equatable, Sendable, Codable {
 extension BlockerConfig {
     private enum CodingKeys: String, CodingKey {
         case blockScrollWhileClicked, releaseGrace, deadZone, axisLock, axisLockThreshold,
-             axisLockRatio, momentumEnabled, blockHorizontalScroll, disableScrollEntirely,
-             modifierActions, reverseMagicMouseScroll
+             axisLockRatio, momentumEnabled, momentumDecay, scrollSpeed, scrollAcceleration,
+             blockHorizontalScroll, disableScrollEntirely, modifierActions, reverseMagicMouseScroll
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +119,9 @@ extension BlockerConfig {
         s.axisLockThreshold = try c.decodeIfPresent(Double.self, forKey: .axisLockThreshold) ?? s.axisLockThreshold
         s.axisLockRatio = try c.decodeIfPresent(Double.self, forKey: .axisLockRatio) ?? s.axisLockRatio
         s.momentumEnabled = try c.decodeIfPresent(Bool.self, forKey: .momentumEnabled) ?? s.momentumEnabled
+        s.momentumDecay = try c.decodeIfPresent(Double.self, forKey: .momentumDecay) ?? s.momentumDecay
+        s.scrollSpeed = try c.decodeIfPresent(Double.self, forKey: .scrollSpeed) ?? s.scrollSpeed
+        s.scrollAcceleration = try c.decodeIfPresent(Double.self, forKey: .scrollAcceleration) ?? s.scrollAcceleration
         s.blockHorizontalScroll = try c.decodeIfPresent(Bool.self, forKey: .blockHorizontalScroll) ?? s.blockHorizontalScroll
         s.disableScrollEntirely = try c.decodeIfPresent(Bool.self, forKey: .disableScrollEntirely) ?? s.disableScrollEntirely
         let raw = try c.decodeIfPresent([Int: ScrollAction].self, forKey: .modifierActions) ?? [:]
@@ -128,6 +139,9 @@ extension BlockerConfig {
         try c.encode(axisLockThreshold, forKey: .axisLockThreshold)
         try c.encode(axisLockRatio, forKey: .axisLockRatio)
         try c.encode(momentumEnabled, forKey: .momentumEnabled)
+        try c.encode(momentumDecay, forKey: .momentumDecay)
+        try c.encode(scrollSpeed, forKey: .scrollSpeed)
+        try c.encode(scrollAcceleration, forKey: .scrollAcceleration)
         try c.encode(blockHorizontalScroll, forKey: .blockHorizontalScroll)
         try c.encode(disableScrollEntirely, forKey: .disableScrollEntirely)
         try c.encode(Dictionary(uniqueKeysWithValues: modifierActions.map { ($0.key.rawValue, $0.value) }),

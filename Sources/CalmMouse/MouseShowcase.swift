@@ -15,6 +15,7 @@ struct MouseShowcase<Idle: View>: View {
     @ViewBuilder let idle: () -> Idle
 
     @StateObject private var stage = MouseStageModel()
+    @ObservedObject private var settings = Settings.shared
     @State private var pointerInside = false
     @AppStorage("magicMouseFinish") private var magicMouseFinish = MouseFinish.white.rawValue
 
@@ -56,12 +57,29 @@ struct MouseShowcase<Idle: View>: View {
         .background {
             // As wide as the column, so the render's shadow fades out on its own beside the stage.
             MouseStageCanvas(stage: stage, model: model, preview: model.isMagicMouse ? preview : nil, finish: finish,
+                             showLiveTouches: model.isMagicMouse && settings.liveTouchOverlay,
+                             tapZoneEnabled: settings.tapZoneEnabled,
+                             tapZoneDepth: settings.tapZoneDepth,
                              running: (model.isMagicMouse && preview != nil) || stage.animating)
                 .frame(width: Theme.Size.deviceColumn, height: MouseStage.cardTop + MouseStage.cardSize.height)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .onAppear { if model.isMagicMouse { stage.playRing() } }
+        .onAppear {
+            if model.isMagicMouse {
+                stage.playRing()
+                if settings.liveTouchOverlay { LiveTouchMonitor.shared.beginVisualizing() }
+            }
+        }
+        .onDisappear {
+            if model.isMagicMouse && settings.liveTouchOverlay {
+                LiveTouchMonitor.shared.endVisualizing()
+            }
+        }
+        .onChange(of: settings.liveTouchOverlay) { on in
+            guard model.isMagicMouse else { return }
+            if on { LiveTouchMonitor.shared.beginVisualizing() } else { LiveTouchMonitor.shared.endVisualizing() }
+        }
         .onChange(of: connected) { if $0, model.isMagicMouse { stage.playRing() } }
         .onChange(of: presetID) { if $0 != nil, model.isMagicMouse { stage.playRing() } }
     }
@@ -95,6 +113,9 @@ private struct MouseStageCanvas: NSViewRepresentable {
     let model: DeviceModel
     let preview: SettingPreview?
     let finish: MouseFinish
+    let showLiveTouches: Bool
+    let tapZoneEnabled: Bool
+    let tapZoneDepth: Double
     let running: Bool
 
     func makeNSView(context: Context) -> MouseStageView { MouseStageView(model: stage) }
@@ -102,6 +123,9 @@ private struct MouseStageCanvas: NSViewRepresentable {
     func updateNSView(_ view: MouseStageView, context: Context) {
         view.preview = preview
         view.frames = MouseFrames.shared(for: model, finish: finish)
+        view.showLiveTouches = showLiveTouches
+        view.tapZoneEnabled = tapZoneEnabled
+        view.tapZoneDepth = tapZoneDepth
         view.running = running
         view.tick()
     }
@@ -113,18 +137,30 @@ final class MouseStageView: NSView {
     private let model: MouseStageModel
     var preview: SettingPreview?
     var frames: MouseFrames?
+    var showLiveTouches = false
+    var tapZoneEnabled = false
+    var tapZoneDepth: Double = 0.5
     private var state = MouseStageState()
     private var timer: Timer?
+    private var liveObserver: NSObjectProtocol?
+
+    private var timerWanted: Bool {
+        running || (showLiveTouches && LiveTouchMonitor.shared.hasLiveVisuals(at: MachTime.now()))
+    }
 
     var running = false {
-        didSet {
-            guard running != oldValue else { return }
-            timer?.invalidate()
-            timer = nil
-            guard running else { return }
+        didSet { updateTimer() }
+    }
+
+    private func updateTimer() {
+        let want = timerWanted
+        if want, timer == nil {
             let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
             RunLoop.main.add(timer, forMode: .common)   // keep going while a drag tracks the pointer
             self.timer = timer
+        } else if !want, let timer {
+            timer.invalidate()
+            self.timer = nil
         }
     }
 
@@ -132,11 +168,21 @@ final class MouseStageView: NSView {
         self.model = model
         super.init(frame: .zero)
         setAccessibilityElement(false)
+        liveObserver = NotificationCenter.default.addObserver(
+            forName: LiveTouchMonitor.didUpdate, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.showLiveTouches else { return }
+            self.updateTimer()
+            self.needsDisplay = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        if let liveObserver { NotificationCenter.default.removeObserver(liveObserver) }
+    }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -145,6 +191,7 @@ final class MouseStageView: NSView {
     /// Steps the model to now and asks for a redraw.
     func tick() {
         state = model.advance(to: Date().timeIntervalSinceReferenceDate, preview: preview)
+        updateTimer()
         needsDisplay = true
     }
 
@@ -157,7 +204,10 @@ final class MouseStageView: NSView {
             // stage's edges it showed as a faint box on a light background.
             cg.saveGState()
             cg.translateBy(x: (bounds.width - MouseStage.size.width) / 2, y: 0)
-            MouseStageDrawing(pen: pen, state: state, frames: frames).draw()
+            MouseStageDrawing(pen: pen, state: state, frames: frames,
+                              showLiveTouches: showLiveTouches,
+                              tapZoneEnabled: tapZoneEnabled,
+                              tapZoneDepth: tapZoneDepth).draw()
             cg.restoreGState()
             // The page card: the row just left fades out under the one pointed at now.
             let incoming = state.story == nil ? 0 : state.storyAlpha
@@ -495,6 +545,9 @@ private struct MouseStageDrawing {
     let pen: Pen
     let state: MouseStageState
     let frames: MouseFrames
+    var showLiveTouches = false
+    var tapZoneEnabled = false
+    var tapZoneDepth: Double = 0.5
 
     private let accent = NSColor.controlAccentColor
     private let ignored = NSColor.secondaryLabelColor
@@ -516,6 +569,54 @@ private struct MouseStageDrawing {
         }
         if let outgoing = state.outgoing { layer(alpha: state.outgoingAlpha) { drawMarks(outgoing, camera, slide) } }
         if let story = state.story { layer(alpha: state.storyAlpha) { drawMarks(story, camera, slide) } }
+        if showLiveTouches { drawLiveTouches(camera, slide) }
+    }
+
+    /// Real-time fingers, fading swipe trails, and the active Tap Zone projected onto the 3D lid.
+    private func drawLiveTouches(_ camera: DeskCamera, _ slide: Double) {
+        let now = MachTime.now()
+        let monitor = LiveTouchMonitor.shared
+        monitor.prune(at: now)
+
+        // Show the live Tap Zone boundary when no hover preview is already showing a zone.
+        if tapZoneEnabled && state.story == nil {
+            drawLidZone(.front(depth: tapZoneDepth), camera, slide)
+        }
+
+        func toLid(_ x: Double, _ y: Double) -> (u: Double, v: Double) {
+            let u = min(max((x - 0.5) * 1.9, -0.95), 0.95)
+            let v = min(max((0.5 - y) * 1.9, -0.95), 0.95)
+            return (u, v)
+        }
+
+        // Fading swipe trails per finger.
+        for (_, pts) in monitor.trails where pts.count >= 2 {
+            for i in 1..<pts.count {
+                let a = pts[i - 1], b = pts[i]
+                let age = max(0, now - b.t)
+                let alpha = max(0, 1 - age / LiveTouchMonitor.trailLifetime)
+                guard alpha > 0.02 else { continue }
+                let (ua, va) = toLid(a.x, a.y)
+                let (ub, vb) = toLid(b.x, b.y)
+                let pa = point(camera.project(MagicMouseFigure.surface(u: ua, v: va), slide: slide))
+                let pb = point(camera.project(MagicMouseFigure.surface(u: ub, v: vb), slide: slide))
+                var seg = Path()
+                seg.move(to: pa)
+                seg.addLine(to: pb)
+                pen.stroke(seg, touchBlue, 0.72 * alpha, width: 2.2 * CGFloat(alpha) + 0.8, cap: .round)
+            }
+        }
+
+        // Active contact points.
+        for touch in monitor.activeTouches {
+            let (u, v) = toLid(touch.x, touch.y)
+            let inZone = !tapZoneEnabled || ((1 - touch.y) <= tapZoneDepth && touch.x >= 0.04 && touch.x <= 0.96)
+            let color = inZone ? touchBlue : NSColor.systemOrange
+            let radius = min(max(0.32 + touch.size * 0.22, 0.35), 0.7)
+            let disc = path(camera.disc(u: u, v: v, radius: radius, slide: slide), closed: true)
+            pen.fill(disc, color, 0.58)
+            pen.stroke(disc, color, 0.95, width: 1.4)
+        }
     }
 
     /// What a story puts on the lid: its zone, ripples, the hold dial, fingers and the ignored cross.
@@ -587,6 +688,10 @@ private struct MouseStageDrawing {
     /// a light tint and a thin dashed edge.
     private func drawZone(_ frame: StoryFrame, _ camera: DeskCamera, _ slide: Double) {
         guard let zone = frame.zone else { return }
+        drawLidZone(zone, camera, slide)
+    }
+
+    private func drawLidZone(_ zone: StoryZone, _ camera: DeskCamera, _ slide: Double) {
         var region: [(x: Double, y: Double)] = [], edge: [(x: Double, y: Double)] = []
         func walk(_ u0: Double, _ v0: Double, _ u1: Double, _ v1: Double, _ n: Int, isEdge: Bool = false) {
             for i in 0...n {

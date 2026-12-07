@@ -22,6 +22,9 @@ final class Settings: ObservableObject {
         static let axisLock = "axisLock"
         static let axisLockThreshold = "axisLockThreshold"
         static let momentumEnabled = "momentumEnabled"
+        static let momentumDecay = "momentumDecay"
+        static let scrollSpeed = "scrollSpeed"
+        static let scrollAcceleration = "scrollAcceleration"
         static let blockHorizontalScroll = "blockHorizontalScroll"
         static let modifierActions = "modifierActions"
         static let appRules = "appRules"
@@ -41,6 +44,8 @@ final class Settings: ObservableObject {
         static let mouseType = "mouseType"
         static let rememberedMouseKinds = "rememberedMouseKinds"
         static let magicMouseTrackingSpeed = "magicMouseTrackingSpeed"
+        static let disableMagicMouseAcceleration = "disableMagicMouseAcceleration"
+        static let liveTouchOverlay = "liveTouchOverlay"
         static let customPresets = "customPresets"
         static let onboardingCompleted = "onboardingCompleted"
         static let accessibilityPromptShown = "accessibilityPromptShown"
@@ -113,6 +118,9 @@ final class Settings: ObservableObject {
     @Published var axisLock: Bool { didSet { d.set(axisLock, forKey: Key.axisLock); changed() } }
     @Published var axisLockThreshold: Double { didSet { d.set(axisLockThreshold, forKey: Key.axisLockThreshold); changed() } }
     @Published var momentumEnabled: Bool { didSet { d.set(momentumEnabled, forKey: Key.momentumEnabled); changed() } }
+    @Published var momentumDecay: Double { didSet { d.set(momentumDecay, forKey: Key.momentumDecay); changed() } }
+    @Published var scrollSpeed: Double { didSet { d.set(scrollSpeed, forKey: Key.scrollSpeed); changed() } }
+    @Published var scrollAcceleration: Double { didSet { d.set(scrollAcceleration, forKey: Key.scrollAcceleration); changed() } }
     @Published var blockHorizontalScroll: Bool { didSet { d.set(blockHorizontalScroll, forKey: Key.blockHorizontalScroll); changed() } }
     @Published var modifierActions: [ModifierCombo: ScrollAction] { didSet { saveModifierActions(); changed() } }
     @Published var appRules: [AppRule] { didSet { saveAppRules(); changed() } }
@@ -139,6 +147,8 @@ final class Settings: ObservableObject {
     // Tracking speed: -1...1, 0 is normal. Not registered with a default on purpose: until the
     // slider has been moved the key is absent, and mosE leaves that mouse's speed alone.
     @Published var magicMouseTrackingSpeed: Double { didSet { d.set(magicMouseTrackingSpeed, forKey: Key.magicMouseTrackingSpeed); changed() } }
+    @Published var disableMagicMouseAcceleration: Bool { didSet { d.set(disableMagicMouseAcceleration, forKey: Key.disableMagicMouseAcceleration); changed() } }
+    @Published var liveTouchOverlay: Bool { didSet { d.set(liveTouchOverlay, forKey: Key.liveTouchOverlay); changed() } }
     /// nil until the user has chosen a speed for the Magic Mouse.
     var chosenMagicMouseTrackingSpeed: Double? { d.object(forKey: Key.magicMouseTrackingSpeed) == nil ? nil : magicMouseTrackingSpeed }
 
@@ -152,6 +162,9 @@ final class Settings: ObservableObject {
             Key.axisLock: false,
             Key.axisLockThreshold: 10.0,
             Key.momentumEnabled: true,
+            Key.momentumDecay: 1.0,
+            Key.scrollSpeed: 1.0,
+            Key.scrollAcceleration: 1.0,
             Key.blockHorizontalScroll: false,
             Key.tapToClick: false,
             Key.tapSensitivity: 0.5,
@@ -170,6 +183,8 @@ final class Settings: ObservableObject {
             Key.treatUnknownContinuousAsMagicMouse: false,
             Key.mouseType: MouseTypeSetting.automatic.rawValue,
             Key.reverseMagicMouseScroll: false,
+            Key.disableMagicMouseAcceleration: false,
+            Key.liveTouchOverlay: true,
         ])
         loading = true
         enabled = d.bool(forKey: Key.enabled)
@@ -179,6 +194,9 @@ final class Settings: ObservableObject {
         axisLock = d.bool(forKey: Key.axisLock)
         axisLockThreshold = d.double(forKey: Key.axisLockThreshold)
         momentumEnabled = d.bool(forKey: Key.momentumEnabled)
+        momentumDecay = d.double(forKey: Key.momentumDecay)
+        scrollSpeed = d.double(forKey: Key.scrollSpeed)
+        scrollAcceleration = d.double(forKey: Key.scrollAcceleration)
         blockHorizontalScroll = d.bool(forKey: Key.blockHorizontalScroll)
         tapToClick = d.bool(forKey: Key.tapToClick)
         tapSensitivity = d.double(forKey: Key.tapSensitivity)
@@ -198,6 +216,8 @@ final class Settings: ObservableObject {
         deviceTypeOverrides = Settings.load([String: TypeOverride].self, Key.deviceTypeOverrides, d) ?? [:]
         selectedDeviceKey = d.string(forKey: Key.selectedDeviceKey)
         magicMouseTrackingSpeed = d.double(forKey: Key.magicMouseTrackingSpeed)
+        disableMagicMouseAcceleration = d.bool(forKey: Key.disableMagicMouseAcceleration)
+        liveTouchOverlay = d.bool(forKey: Key.liveTouchOverlay)
         modifierActions = Settings.loadModifierActions(d)
         appRules = Settings.loadAppRules(d)
         customPresets = Settings.loadCustomPresets(d)
@@ -214,6 +234,9 @@ final class Settings: ObservableObject {
         c.axisLock = axisLock
         c.axisLockThreshold = axisLockThreshold
         c.momentumEnabled = momentumEnabled
+        c.momentumDecay = min(max(momentumDecay, 0), 1)
+        c.scrollSpeed = min(max(scrollSpeed, 0.25), 3.0)
+        c.scrollAcceleration = min(max(scrollAcceleration, 0.5), 2.0)
         c.blockHorizontalScroll = blockHorizontalScroll
         c.modifierActions = modifierActions
         c.reverseMagicMouseScroll = reverseMagicMouseScroll

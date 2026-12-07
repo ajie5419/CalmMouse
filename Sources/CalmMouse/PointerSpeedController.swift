@@ -25,14 +25,21 @@ final class PointerSpeedController {
     }
 
     private static let resolutionKey = "HIDPointerResolution" as CFString
+    /// macOS per-device pointer acceleration (16.16 fixed-point). -65536 (-1.0) disables acceleration (linear).
+    private static let accelerationKey = "HIDPointerAcceleration" as CFString
+    private static let linearAccelerationValue: Int32 = -65536
     private static let genericDesktop: UInt32 = 0x01
     private static let mouseUsage: UInt32 = 0x02
 
     private var api: API?
     private var client: Client?
+    /// Saved original HIDPointerAcceleration per device key so disabling linear mode restores it.
+    private var originalAccelerations: [String: NSNumber] = [:]
 
     /// nil for a mouse kind whose speed has never been chosen: it is left completely alone.
     var magicMouseSpeed: Double?
+    /// When true (and enabled), disables macOS pointer acceleration for the Magic Mouse only.
+    var disableMagicMouseAcceleration = false
     var mouseType: MouseTypeSetting = .automatic
     /// Each device's own speed and Treat as.
     var devices = DeviceSettingsIndex()
@@ -132,12 +139,33 @@ final class PointerSpeedController {
                 transport: "",
                 builtIn: (property("Built-In") as? Bool) ?? false,
                 usages: DeviceIdentifier.usages(fromPairs: property("DeviceUsagePairs")))
-            guard !info.isTrackpad,
-                  let speed = Self.speed(forService: info, legacyType: mouseType, devices: devices,
-                                         enabled: enabled, magicMouse: magicMouseSpeed) else { continue }
-            let resolution = TrackingSpeed.resolution(forSpeed: speed)
-            let accepted = api.setProperty(service, Self.resolutionKey, resolution as CFNumber)
-            writes.append("\(info.product): \(resolution >> 16) DPI \(accepted ? "accepted" : "refused")")
+            guard !info.isTrackpad else { continue }
+            let identity = PointerIdentity(isMagicMouse: info.isMagicMouse, isTrackpad: info.isTrackpad, isMouse: true)
+            let effectiveType = devices.typeOverride(key: info.settingsKey, name: info.product) ?? mouseType
+            let isManagedMagic = MouseClassifier.kind(of: identity, event: .button, setting: effectiveType) == .magicMouse
+
+            if let speed = Self.speed(forService: info, legacyType: mouseType, devices: devices,
+                                      enabled: enabled, magicMouse: magicMouseSpeed) {
+                let resolution = TrackingSpeed.resolution(forSpeed: speed)
+                let accepted = api.setProperty(service, Self.resolutionKey, resolution as CFNumber)
+                writes.append("\(info.product): \(resolution >> 16) DPI \(accepted ? "accepted" : "refused")")
+            }
+
+            if isManagedMagic {
+                let wantLinear = enabled && disableMagicMouseAcceleration
+                if wantLinear {
+                    if originalAccelerations[info.settingsKey] == nil,
+                       let current = property("HIDPointerAcceleration") as? NSNumber,
+                       current.int32Value != Self.linearAccelerationValue {
+                        originalAccelerations[info.settingsKey] = current
+                    }
+                    let accepted = api.setProperty(service, Self.accelerationKey, Self.linearAccelerationValue as CFNumber)
+                    writes.append("\(info.product): linear accel \(accepted ? "accepted" : "refused")")
+                } else if let original = originalAccelerations.removeValue(forKey: info.settingsKey) {
+                    let accepted = api.setProperty(service, Self.accelerationKey, original)
+                    writes.append("\(info.product): restore accel \(accepted ? "accepted" : "refused")")
+                }
+            }
         }
     }
 }

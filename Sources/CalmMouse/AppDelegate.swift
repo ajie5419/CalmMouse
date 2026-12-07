@@ -43,6 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.settings.threeFingerMiddleClick && self.tapToClick.activeTouchCount >= 3
         }
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
+        LiveTouchMonitor.shared.onVisualizationChanged = { [weak self] _ in
+            guard let self, AXIsProcessTrusted() else { return }
+            self.startTapIfWanted()
+        }
         // A device just sent its first event: a mouse was connected or woke up. Look again,
         // but not inside the tap callback, which the WindowServer is waiting on.
         tap.onNewDevice = { [weak self] in
@@ -160,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // so tap-to-click rides the same lifecycle.
         if TapController.shouldRun(enabled: settings.enabled, tapToClick: settings.tapToClick,
                                    threeFingerMiddleClick: settings.threeFingerMiddleClick,
+                                   liveVisualization: LiveTouchMonitor.shared.isVisualizing,
                                    mouseType: settings.mouseType) {
             tapToClick.start()
         } else {
@@ -176,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pointerSpeed.devices = settings.index
         pointerSpeed.enabled = enabled
         pointerSpeed.magicMouseSpeed = effective(settings.chosenMagicMouseTrackingSpeed)
+        pointerSpeed.disableMagicMouseAcceleration = settings.disableMagicMouseAcceleration
         pointerSpeed.apply()
     }
 

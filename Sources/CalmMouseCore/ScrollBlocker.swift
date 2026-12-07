@@ -49,11 +49,13 @@ public struct ScrollRewrite: Equatable, Sendable {
     public var swapAxes: Bool
     /// Negate both deltas.
     public var invert: Bool
+    /// Multiplier applied to both deltas (1.0 = unchanged).
+    public var scale: Double
     public var addModifiers: ModifierCombo
     public var removeModifiers: ModifierCombo
 
     public init(phase: ScrollPhase, momentum: MomentumPhase, zeroX: Bool = false, zeroY: Bool = false,
-                swapAxes: Bool = false, invert: Bool = false,
+                swapAxes: Bool = false, invert: Bool = false, scale: Double = 1.0,
                 addModifiers: ModifierCombo = [], removeModifiers: ModifierCombo = []) {
         self.phase = phase
         self.momentum = momentum
@@ -61,6 +63,7 @@ public struct ScrollRewrite: Equatable, Sendable {
         self.zeroY = zeroY
         self.swapAxes = swapAxes
         self.invert = invert
+        self.scale = scale
         self.addModifiers = addModifiers
         self.removeModifiers = removeModifiers
     }
@@ -68,6 +71,7 @@ public struct ScrollRewrite: Equatable, Sendable {
     /// True when applying this rewrite would leave the event exactly as it arrived.
     public func isNoop(for e: ScrollEvent) -> Bool {
         phase == e.phase && momentum == e.momentum && !swapAxes && !invert
+            && abs(scale - 1.0) < 1e-6
             && addModifiers.isEmpty && removeModifiers.isEmpty
             && (!zeroX || e.deltaX == 0) && (!zeroY || e.deltaY == 0)
     }
@@ -112,6 +116,8 @@ public final class ScrollBlocker {
     private var suppressingMomentum = false
     /// Apps saw a momentum "began" and are entitled to a matching "ended".
     private var momentumVisible = false
+    /// Timestamp when the current momentum coast began (for smooth decay).
+    private var momentumBeganAt: TimeInterval = 0
 
     // Dead zone.
     private var deadZoneTravel: Double = 0
@@ -309,7 +315,7 @@ public final class ScrollBlocker {
     }
 
     private func handleMomentum(_ e: ScrollEvent) -> ScrollDecision {
-        if !config.momentumEnabled { return .drop }
+        if !config.momentumEnabled || config.momentumDecay <= 0.01 { return .drop }
 
         if suppressingMomentum {
             if e.momentum == .ended { suppressingMomentum = false }
@@ -331,9 +337,30 @@ public final class ScrollBlocker {
             return .drop
         }
 
-        if e.momentum == .began { momentumVisible = true }
-        if e.momentum == .ended { momentumVisible = false }
-        return finish(e, phase: e.phase)
+        if e.momentum == .began {
+            momentumVisible = true
+            momentumBeganAt = e.timestamp
+        }
+        if e.momentum == .ended {
+            momentumVisible = false
+            return finish(e, phase: e.phase, extraScale: 1.0)
+        }
+
+        var decayScale = 1.0
+        if config.momentumDecay < 0.99 {
+            let elapsed = max(0, e.timestamp - momentumBeganAt)
+            let lambda = (1.0 - min(max(config.momentumDecay, 0), 1)) * 8.0
+            decayScale = exp(-lambda * elapsed)
+            if decayScale < 0.06 {
+                suppressingMomentum = true
+                if momentumVisible {
+                    momentumVisible = false
+                    return .rewrite(ScrollRewrite(phase: .none, momentum: .ended, zeroX: true, zeroY: true))
+                }
+                return .drop
+            }
+        }
+        return finish(e, phase: e.phase, extraScale: decayScale)
     }
 
     // MARK: Helpers
@@ -367,8 +394,9 @@ public final class ScrollBlocker {
         }
     }
 
-    /// Apply the transforms that act on a passing event: modifier action, axis lock, horizontal block.
-    private func finish(_ e: ScrollEvent, phase: ScrollPhase) -> ScrollDecision {
+    /// Apply the transforms that act on a passing event: modifier action, axis lock, horizontal block,
+    /// and scroll speed/acceleration curve.
+    private func finish(_ e: ScrollEvent, phase: ScrollPhase, extraScale: Double = 1.0) -> ScrollDecision {
         var r = ScrollRewrite(phase: phase, momentum: e.momentum)
 
         switch config.action(for: e.modifiers) {
@@ -389,6 +417,17 @@ public final class ScrollBlocker {
             r.removeModifiers = e.modifiers.subtracting(.control)
             r.addModifiers = .control
         }
+
+        // Scroll speed & acceleration curve (Magic Mouse).
+        var scale = config.scrollSpeed * extraScale
+        if e.momentum == .none, abs(config.scrollAcceleration - 1.0) > 1e-6 {
+            let mag = (e.deltaX * e.deltaX + e.deltaY * e.deltaY).squareRoot()
+            if mag > 0 {
+                let accel = pow(max(mag, 0.5) / 10.0, config.scrollAcceleration - 1.0)
+                scale *= min(max(accel, 0.25), 4.0)
+            }
+        }
+        r.scale = scale
 
         // Axis lock: once a gesture commits to an axis, zero the other one.
         if config.axisLock {
