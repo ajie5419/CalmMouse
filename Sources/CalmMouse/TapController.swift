@@ -62,11 +62,11 @@ final class TapController {
     /// Fired with the press's click state on drag-down and nil on release, so the EventTap can
     /// rewrite hardware motion into dragged events for exactly the pressed interval.
     var onDragPressChanged: ((Int64?) -> Void)?
-    /// Fired whenever the active finger count changes, so ScrollBlocker can suppress page
-    /// scrolling during two-finger browser gestures.
-    var onTouchCountChanged: ((Int) -> Void)?
+    /// Fired whenever two-finger vertical swipe suppression state changes.
+    var onTwoFingerSwipeSuppressChanged: ((Bool) -> Void)?
     /// Fired right after a browser gesture triggers, so trailing scroll momentum is suppressed.
     var onBrowserGestureFired: (() -> Void)?
+    private var lastTwoFingerSwipeSuppress = false
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
@@ -158,10 +158,7 @@ final class TapController {
         DispatchQueue.main.async { [self] in
             framesReceived += 1
             touchesSeen += touches.count
-            if activeTouchCount != touches.count {
-                activeTouchCount = touches.count
-                onTouchCountChanged?(touches.count)
-            }
+            activeTouchCount = touches.count
             LiveTouchMonitor.shared.update(touches: touches, at: t)
 
             let cursor = CGEvent(source: nil)?.location
@@ -176,6 +173,11 @@ final class TapController {
             handle(recognizer.handleFrame(touches, at: t, cursorMoving: cursorMoving))
             for action in gestures.handleFrame(touches, at: t) {
                 performBrowserGesture(action)
+            }
+            let suppressing = gestures.isTwoFingerVerticalSwiping
+            if suppressing != lastTwoFingerSwipeSuppress {
+                lastTwoFingerSwipeSuppress = suppressing
+                onTwoFingerSwipeSuppressChanged?(suppressing)
             }
             driveArmedDrag(cursor: cursor, at: t)
         }

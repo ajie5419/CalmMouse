@@ -112,11 +112,14 @@ public final class GestureRecognizer {
     private var twoInvalidated = false
     private var lastTwoFingerTapAt: TimeInterval = -.infinity
 
-    // Two-finger vertical swipe tracking
+    // Two-finger vertical swipe tracking (per-finger origins so a resting finger + 1 scrolling
+    // finger is never mistaken for a two-finger swipe).
     private var twoSwipeActive = false
     private var twoSwipeStartTime: TimeInterval = 0
-    private var twoSwipeStartCentroid: (x: Double, y: Double) = (0, 0)
+    private var twoSwipeOrigins: [Int: (x: Double, y: Double)] = [:]
     private var twoSwipeFired = false
+    /// True only while BOTH fingers are actively moving vertically together in the same direction.
+    public private(set) var isTwoFingerVerticalSwiping = false
 
     public init(config: GestureConfig = GestureConfig()) {
         self.config = config
@@ -139,7 +142,9 @@ public final class GestureRecognizer {
         twoInvalidated = false
         lastTwoFingerTapAt = -.infinity
         twoSwipeActive = false
+        twoSwipeOrigins.removeAll()
         twoSwipeFired = false
+        isTwoFingerVerticalSwiping = false
     }
 
     @discardableResult
@@ -220,38 +225,54 @@ public final class GestureRecognizer {
     private func updateTwoFingerVerticalSwipe(_ touches: [TouchSample], at t: TimeInterval) -> BrowserGestureAction? {
         guard config.twoFingerSwipeUp != .none || config.twoFingerSwipeDown != .none else {
             twoSwipeActive = false
+            twoSwipeOrigins.removeAll()
+            isTwoFingerVerticalSwiping = false
             return nil
         }
 
         guard touches.count == 2 else {
             twoSwipeActive = false
+            twoSwipeOrigins.removeAll()
             twoSwipeFired = false
+            isTwoFingerVerticalSwiping = false
             return nil
         }
 
-        let cx = (touches[0].x + touches[1].x) * 0.5
-        let cy = (touches[0].y + touches[1].y) * 0.5
-
-        if !twoSwipeActive {
+        let t0 = touches[0], t1 = touches[1]
+        if !twoSwipeActive || twoSwipeOrigins[t0.id] == nil || twoSwipeOrigins[t1.id] == nil {
             twoSwipeActive = true
             twoSwipeStartTime = t
-            twoSwipeStartCentroid = (cx, cy)
+            twoSwipeOrigins = [t0.id: (t0.x, t0.y), t1.id: (t1.x, t1.y)]
             twoSwipeFired = buttonIsDown
+            isTwoFingerVerticalSwiping = false
             return nil
         }
+
+        guard let o0 = twoSwipeOrigins[t0.id], let o1 = twoSwipeOrigins[t1.id] else { return nil }
+        let dx0 = t0.x - o0.x, dy0 = t0.y - o0.y
+        let dx1 = t1.x - o1.x, dy1 = t1.y - o1.y
+
+        // BOTH fingers must move in the same vertical direction — a resting right finger while
+        // scrolling with the left finger has one finger near-stationary and stays a normal scroll.
+        let sameVerticalDir = (dy0 > 0 && dy1 > 0) || (dy0 < 0 && dy1 < 0)
+        let minVert = min(abs(dy0), abs(dy1))
+        let avgDx = (dx0 + dx1) * 0.5
+        let avgDy = (dy0 + dy1) * 0.5
+        let verticallyDominant = abs(avgDy) >= abs(avgDx) * 1.15
+
+        isTwoFingerVerticalSwiping = sameVerticalDir && minVert >= 0.025 && verticallyDominant && !buttonIsDown
 
         guard !twoSwipeFired, !buttonIsDown, t >= cooldownUntil,
               (t - twoSwipeStartTime) <= config.twoFingerSwipeMaxDuration else { return nil }
 
-        let dx = cx - twoSwipeStartCentroid.x
-        let dy = cy - twoSwipeStartCentroid.y
-        // Vertical dominance so macOS's native horizontal two-finger Space swipe never misfires.
-        guard abs(dy) >= config.twoFingerSwipeThreshold, abs(dy) >= abs(dx) * 1.15 else { return nil }
+        guard sameVerticalDir, minVert >= 0.055,
+              abs(avgDy) >= config.twoFingerSwipeThreshold,
+              verticallyDominant else { return nil }
 
         twoSwipeFired = true
         cooldownUntil = t + config.cooldown
 
-        let towardFront = config.frontIsHighY ? (dy > 0) : (dy < 0)
+        let towardFront = config.frontIsHighY ? (avgDy > 0) : (avgDy < 0)
         let action = towardFront ? config.twoFingerSwipeUp : config.twoFingerSwipeDown
         return action == .none ? nil : action
     }

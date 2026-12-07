@@ -67,6 +67,21 @@ final class GestureRecognizerTests: XCTestCase {
         XCTAssertEqual(g.handleFrame([], at: 1.16), [])
     }
 
+    func testRestingRightFingerWhileScrollingLeftFingerDoesNotTriggerOrSuppress() {
+        let g = GestureRecognizer()
+        let start = [
+            TouchSample(id: 1, x: 0.35, y: 0.50, size: 0.5),
+            TouchSample(id: 2, x: 0.70, y: 0.50, size: 0.5),
+        ]
+        let leftMoved = [
+            TouchSample(id: 1, x: 0.35, y: 0.78, size: 0.5),  // left finger scrolled
+            TouchSample(id: 2, x: 0.70, y: 0.51, size: 0.5),  // right finger resting
+        ]
+        XCTAssertEqual(g.handleFrame(start, at: 1.00), [])
+        XCTAssertEqual(g.handleFrame(leftMoved, at: 1.08), [])
+        XCTAssertFalse(g.isTwoFingerVerticalSwiping)
+    }
+
     func testBrowserBundleIDDetection() {
         XCTAssertTrue(BrowserApps.isBrowser("com.google.Chrome"))
         XCTAssertTrue(BrowserApps.isBrowser("com.apple.Safari"))

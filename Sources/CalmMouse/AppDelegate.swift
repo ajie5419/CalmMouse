@@ -43,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.settings.threeFingerMiddleClick && self.tapToClick.activeTouchCount >= 3
         }
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
-        tapToClick.onTouchCountChanged = { [weak self] count in
-            self?.updateMultiFingerScrollSuppression(touchCount: count)
+        tapToClick.onTwoFingerSwipeSuppressChanged = { [weak self] swiping in
+            self?.updateMultiFingerScrollSuppression(swiping: swiping)
         }
         tapToClick.onBrowserGestureFired = { [weak self] in
             self?.blocker.suppressExternally(until: MachTime.now() + 0.30)
@@ -215,17 +215,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateActiveApp() {
         let app = NSWorkspace.shared.frontmostApplication
         blocker.setActiveApp(bundleID: app?.bundleIdentifier)
-        updateMultiFingerScrollSuppression(touchCount: tapToClick.activeTouchCount)
+        updateMultiFingerScrollSuppression(swiping: tapToClick.gestures.isTwoFingerVerticalSwiping)
         refreshStatusIcon()
     }
 
-    /// Suppresses Magic Mouse page scrolling while 2+ fingers are on the shell in a browser
-    /// with two-finger browser gestures enabled, so swiping to switch tabs never scrolls the page.
-    private func updateMultiFingerScrollSuppression(touchCount: Int) {
+    /// Suppresses Magic Mouse page scrolling ONLY while both fingers are actively moving vertically
+    /// together in a browser, so resting one finger while scrolling with the other works normally.
+    private func updateMultiFingerScrollSuppression(swiping: Bool) {
         let gc = settings.gestureConfig
         let wantsVerticalSwipe = gc.enabled && (gc.twoFingerSwipeUp != .none || gc.twoFingerSwipeDown != .none)
         let appMatches = !gc.browsersOnly || BrowserApps.isBrowser(blocker.activeBundleID)
-        blocker.externalSuppressActive = settings.enabled && wantsVerticalSwipe && appMatches && touchCount >= 2
+        blocker.externalSuppressActive = settings.enabled && wantsVerticalSwipe && appMatches && swiping
     }
 
     @objc private func statusRequested() { writeStatusFile() }
