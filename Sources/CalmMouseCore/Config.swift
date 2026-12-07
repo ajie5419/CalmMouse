@@ -77,6 +77,8 @@ public struct BlockerConfig: Equatable, Sendable, Codable {
     public var momentumDecay: Double = 1.0
     /// Magic Mouse scroll speed multiplier (0.25...3.0, 1.0 = macOS default).
     public var scrollSpeed: Double = 1.0
+    /// Independent horizontal scroll multiplier (0.1...2.0, 1.0 = same as vertical).
+    public var horizontalScrollSpeed: Double = 1.0
     /// Magic Mouse scroll acceleration curve exponent (0.5...2.0, 1.0 = macOS default).
     /// Below 1.0 flattens fast flicks for precision; above 1.0 boosts fast flicks.
     public var scrollAcceleration: Double = 1.0
@@ -105,8 +107,9 @@ public struct BlockerConfig: Equatable, Sendable, Codable {
 extension BlockerConfig {
     private enum CodingKeys: String, CodingKey {
         case blockScrollWhileClicked, releaseGrace, deadZone, axisLock, axisLockThreshold,
-             axisLockRatio, momentumEnabled, momentumDecay, scrollSpeed, scrollAcceleration,
-             blockHorizontalScroll, disableScrollEntirely, modifierActions, reverseMagicMouseScroll
+             axisLockRatio, momentumEnabled, momentumDecay, scrollSpeed, horizontalScrollSpeed,
+             scrollAcceleration, blockHorizontalScroll, disableScrollEntirely, modifierActions,
+             reverseMagicMouseScroll
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,6 +124,7 @@ extension BlockerConfig {
         s.momentumEnabled = try c.decodeIfPresent(Bool.self, forKey: .momentumEnabled) ?? s.momentumEnabled
         s.momentumDecay = try c.decodeIfPresent(Double.self, forKey: .momentumDecay) ?? s.momentumDecay
         s.scrollSpeed = try c.decodeIfPresent(Double.self, forKey: .scrollSpeed) ?? s.scrollSpeed
+        s.horizontalScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .horizontalScrollSpeed) ?? s.horizontalScrollSpeed
         s.scrollAcceleration = try c.decodeIfPresent(Double.self, forKey: .scrollAcceleration) ?? s.scrollAcceleration
         s.blockHorizontalScroll = try c.decodeIfPresent(Bool.self, forKey: .blockHorizontalScroll) ?? s.blockHorizontalScroll
         s.disableScrollEntirely = try c.decodeIfPresent(Bool.self, forKey: .disableScrollEntirely) ?? s.disableScrollEntirely
@@ -141,6 +145,7 @@ extension BlockerConfig {
         try c.encode(momentumEnabled, forKey: .momentumEnabled)
         try c.encode(momentumDecay, forKey: .momentumDecay)
         try c.encode(scrollSpeed, forKey: .scrollSpeed)
+        try c.encode(horizontalScrollSpeed, forKey: .horizontalScrollSpeed)
         try c.encode(scrollAcceleration, forKey: .scrollAcceleration)
         try c.encode(blockHorizontalScroll, forKey: .blockHorizontalScroll)
         try c.encode(disableScrollEntirely, forKey: .disableScrollEntirely)

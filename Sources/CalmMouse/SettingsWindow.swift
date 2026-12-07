@@ -742,12 +742,18 @@ private struct MagicMouseForm: View {
                 ExplainedRow(caption: L("Linear cursor movement for precision.\nTrackpad acceleration stays untouched.")) {
                     Toggle("Disable pointer acceleration", isOn: $settings.disableMagicMouseAcceleration)
                 }
+                ExplainedRow(caption: L("Absorbs tiny hand wobble during a click\nso small buttons stay easy to hit.")) {
+                    Toggle("Click anti-jitter", isOn: $settings.clickAntiJitter)
+                }
             }
 
             Section("Scrolling") {
                 ExplainedRow(preview: .blockWhileClick,
                              caption: L("The page stays put while you click.")) {
                     Toggle("Don't scroll while clicking", isOn: $settings.blockScrollWhileClicked)
+                }
+                ExplainedRow(caption: L("Locks scrolling slightly before the click\nby sensing finger pressure buildup.")) {
+                    Toggle("Pre-click scroll lock", isOn: $settings.preClickScrollLock)
                 }
                 ExplainedRow(preview: settings.blockHorizontalScroll ? .ignoreSideways : .straightLines,
                              caption: L("Straight lines: a swipe can't drift.\nUp and down only: no sideways at all.")) {
@@ -771,6 +777,12 @@ private struct MagicMouseForm: View {
                 ExplainedRow(caption: L("Multiplies Magic Mouse scroll distance.\n1.0× matches macOS default.")) {
                     SliderRow("Scroll speed", value: $settings.scrollSpeed, in: 0.25...3.0, step: 0.05,
                               reading: String(format: "%.2g×", settings.scrollSpeed))
+                }
+                if !settings.blockHorizontalScroll {
+                    ExplainedRow(caption: L("Tames sensitive sideways scrolling\nwithout turning it off completely.")) {
+                        SliderRow("Horizontal scroll speed", value: $settings.horizontalScrollSpeed, in: 0.1...2.0, step: 0.05,
+                                  reading: String(format: "%.2g×", settings.horizontalScrollSpeed))
+                    }
                 }
                 ExplainedRow(caption: L("Flat: steady precision on fast flicks.\nBoost: fast flicks travel further.")) {
                     SliderRow("Scroll acceleration", value: $settings.scrollAcceleration, in: 0.5...2.0, step: 0.05,

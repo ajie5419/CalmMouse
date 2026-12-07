@@ -24,7 +24,10 @@ final class Settings: ObservableObject {
         static let momentumEnabled = "momentumEnabled"
         static let momentumDecay = "momentumDecay"
         static let scrollSpeed = "scrollSpeed"
+        static let horizontalScrollSpeed = "horizontalScrollSpeed"
         static let scrollAcceleration = "scrollAcceleration"
+        static let preClickScrollLock = "preClickScrollLock"
+        static let clickAntiJitter = "clickAntiJitter"
         static let blockHorizontalScroll = "blockHorizontalScroll"
         static let modifierActions = "modifierActions"
         static let appRules = "appRules"
@@ -125,7 +128,10 @@ final class Settings: ObservableObject {
     @Published var momentumEnabled: Bool { didSet { d.set(momentumEnabled, forKey: Key.momentumEnabled); changed() } }
     @Published var momentumDecay: Double { didSet { d.set(momentumDecay, forKey: Key.momentumDecay); changed() } }
     @Published var scrollSpeed: Double { didSet { d.set(scrollSpeed, forKey: Key.scrollSpeed); changed() } }
+    @Published var horizontalScrollSpeed: Double { didSet { d.set(horizontalScrollSpeed, forKey: Key.horizontalScrollSpeed); changed() } }
     @Published var scrollAcceleration: Double { didSet { d.set(scrollAcceleration, forKey: Key.scrollAcceleration); changed() } }
+    @Published var preClickScrollLock: Bool { didSet { d.set(preClickScrollLock, forKey: Key.preClickScrollLock); changed() } }
+    @Published var clickAntiJitter: Bool { didSet { d.set(clickAntiJitter, forKey: Key.clickAntiJitter); changed() } }
     @Published var blockHorizontalScroll: Bool { didSet { d.set(blockHorizontalScroll, forKey: Key.blockHorizontalScroll); changed() } }
     @Published var modifierActions: [ModifierCombo: ScrollAction] { didSet { saveModifierActions(); changed() } }
     @Published var appRules: [AppRule] { didSet { saveAppRules(); changed() } }
@@ -174,7 +180,10 @@ final class Settings: ObservableObject {
             Key.momentumEnabled: true,
             Key.momentumDecay: 1.0,
             Key.scrollSpeed: 1.0,
+            Key.horizontalScrollSpeed: 1.0,
             Key.scrollAcceleration: 1.0,
+            Key.preClickScrollLock: true,
+            Key.clickAntiJitter: true,
             Key.blockHorizontalScroll: false,
             Key.tapToClick: false,
             Key.tapSensitivity: 0.5,
@@ -211,7 +220,10 @@ final class Settings: ObservableObject {
         momentumEnabled = d.bool(forKey: Key.momentumEnabled)
         momentumDecay = d.double(forKey: Key.momentumDecay)
         scrollSpeed = d.double(forKey: Key.scrollSpeed)
+        horizontalScrollSpeed = d.double(forKey: Key.horizontalScrollSpeed)
         scrollAcceleration = d.double(forKey: Key.scrollAcceleration)
+        preClickScrollLock = d.bool(forKey: Key.preClickScrollLock)
+        clickAntiJitter = d.bool(forKey: Key.clickAntiJitter)
         blockHorizontalScroll = d.bool(forKey: Key.blockHorizontalScroll)
         tapToClick = d.bool(forKey: Key.tapToClick)
         tapSensitivity = d.double(forKey: Key.tapSensitivity)
@@ -256,6 +268,7 @@ final class Settings: ObservableObject {
         c.momentumEnabled = momentumEnabled
         c.momentumDecay = min(max(momentumDecay, 0), 1)
         c.scrollSpeed = min(max(scrollSpeed, 0.25), 3.0)
+        c.horizontalScrollSpeed = min(max(horizontalScrollSpeed, 0.1), 2.0)
         c.scrollAcceleration = min(max(scrollAcceleration, 0.5), 2.0)
         c.blockHorizontalScroll = blockHorizontalScroll
         c.modifierActions = modifierActions

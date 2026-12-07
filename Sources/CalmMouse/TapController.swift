@@ -19,6 +19,7 @@ final class TapController {
 
     private let recognizer: TapRecognizer
     let gestures: GestureRecognizer
+    let preClick = PreClickDetector()
     private let log = Logger(subsystem: "com.mose.app", category: "tap-to-click")
 
     private var devices: [Multitouch.DeviceRef] = []
@@ -66,16 +67,18 @@ final class TapController {
     var onTwoFingerSwipeSuppressChanged: ((Bool) -> Void)?
     /// Fired right after a browser gesture triggers, so trailing scroll momentum is suppressed.
     var onBrowserGestureFired: (() -> Void)?
+    /// Fired when a fingertip contact-size surge signals an imminent physical press.
+    var onPreClickDetected: (() -> Void)?
     private var lastTwoFingerSwipeSuppress = false
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click (or three-finger middle-click, browser gestures, or live touch visualization) listens to the Magic Mouse.
+    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, or live touch visualization) listens to the Magic Mouse.
     static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
-                          browserGestures: Bool = false,
+                          browserGestures: Bool = false, preClickScrollLock: Bool = false,
                           liveVisualization: Bool = false, mouseType: MouseTypeSetting) -> Bool {
         if liveVisualization && mouseType != .wheelMouse { return true }
-        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures) && mouseType != .wheelMouse
+        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
@@ -159,6 +162,9 @@ final class TapController {
             framesReceived += 1
             touchesSeen += touches.count
             activeTouchCount = touches.count
+            if preClick.detect(touches) {
+                onPreClickDetected?()
+            }
             LiveTouchMonitor.shared.update(touches: touches, at: t)
 
             let cursor = CGEvent(source: nil)?.location

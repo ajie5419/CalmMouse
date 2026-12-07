@@ -42,6 +42,12 @@
 "Reload page (⌘R)" = "Reload page (⌘R)";
 "Back (⌘[)" = "Back (⌘[)";
 "Forward (⌘])" = "Forward (⌘])";
+"Click anti-jitter" = "Click anti-jitter";
+"Absorbs tiny hand wobble during a click\nso small buttons stay easy to hit." = "Absorbs tiny hand wobble during a click\nso small buttons stay easy to hit.";
+"Pre-click scroll lock" = "Pre-click scroll lock";
+"Locks scrolling slightly before the click\nby sensing finger pressure buildup." = "Locks scrolling slightly before the click\nby sensing finger pressure buildup.";
+"Horizontal scroll speed" = "Horizontal scroll speed";
+"Tames sensitive sideways scrolling\nwithout turning it off completely." = "Tames sensitive sideways scrolling\nwithout turning it off completely.";
 "Don't scroll while clicking" = "Don't scroll while clicking";
 "Keep gliding after a swipe" = "Keep gliding after a swipe";
 "Scroll in straight lines" = "Scroll in straight lines";

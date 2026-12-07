@@ -41,6 +41,12 @@
 "Reload page (⌘R)" = "重新載入頁面 (⌘R)";
 "Back (⌘[)" = "上一頁 (⌘[)";
 "Forward (⌘])" = "下一頁 (⌘])";
+"Click anti-jitter" = "點按防手震鎖定";
+"Absorbs tiny hand wobble during a click\nso small buttons stay easy to hit." = "按下微動瞬間過濾微小手震，\n點按小按鈕不再偏掉或變成微拖移。";
+"Pre-click scroll lock" = "按壓預判提前鎖定捲動";
+"Locks scrolling slightly before the click\nby sensing finger pressure buildup." = "感應指腹按壓面積變化，\n在微動觸發前提前鎖定捲動。";
+"Horizontal scroll speed" = "橫向捲動靈敏度";
+"Tames sensitive sideways scrolling\nwithout turning it off completely." = "獨立調低過靈敏的橫向捲動，\n無需徹底停用橫滑。";
 "Don't scroll while clicking" = "點按時不捲動";
 "Keep gliding after a swipe" = "輕掃後繼續滑動";
 "Scroll in straight lines" = "沿直線捲動";

@@ -33,6 +33,8 @@ final class EventTap {
     /// (three fingers resting on the Magic Mouse surface).
     var shouldConvertClickToMiddle: (() -> Bool)?
     private var middleClickConverted = false
+    /// Absorbs tiny accidental drags right after a stiff Magic Mouse click.
+    let jitterFilter = ClickJitterFilter()
 
     /// Non-nil while a synthetic drag holds the button down (value = that press's click state).
     /// macOS turns hardware motion into `leftMouseDragged` only for *physically* held buttons, so
@@ -83,6 +85,7 @@ final class EventTap {
         let mask: CGEventMask =
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.leftMouseUp.rawValue) |
+            (1 << CGEventType.leftMouseDragged.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) |
             (1 << CGEventType.rightMouseUp.rawValue) |
             (1 << CGEventType.otherMouseDown.rawValue) |
@@ -178,6 +181,13 @@ final class EventTap {
 
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             handleButton(event, isDown: false)
+            return Unmanaged.passUnretained(event)
+
+        case .leftMouseDragged:
+            let loc = event.location
+            if jitterFilter.shouldSwallowDrag(x: loc.x, y: loc.y, at: seconds(event)) {
+                return nil
+            }
             return Unmanaged.passUnretained(event)
 
         case .scrollWheel:
@@ -280,6 +290,12 @@ final class EventTap {
             log.info("three-finger physical click → middle click up")
         }
         blocker.magicMouseButton(button, isDown: isDown, at: seconds(event))
+        if event.type == .leftMouseDown {
+            let loc = event.location
+            jitterFilter.buttonDown(x: loc.x, y: loc.y, at: seconds(event))
+        } else if event.type == .leftMouseUp {
+            jitterFilter.buttonUp()
+        }
         onMagicButton?(isDown, seconds(event))
     }
 
@@ -345,10 +361,15 @@ final class EventTap {
             lineX = -lineX; lineY = -lineY
             fixedX = -fixedX; fixedY = -fixedY
         }
-        if abs(r.scale - 1.0) > 1e-6 {
-            pointX *= r.scale; pointY *= r.scale
-            lineX *= r.scale; lineY *= r.scale
-            fixedX *= r.scale; fixedY *= r.scale
+        if abs(r.scaleX - 1.0) > 1e-6 {
+            pointX *= r.scaleX
+            lineX *= r.scaleX
+            fixedX *= r.scaleX
+        }
+        if abs(r.scaleY - 1.0) > 1e-6 {
+            pointY *= r.scaleY
+            lineY *= r.scaleY
+            fixedY *= r.scaleY
         }
         if r.zeroX { pointX = 0; lineX = 0; fixedX = 0 }
         if r.zeroY { pointY = 0; lineY = 0; fixedY = 0 }

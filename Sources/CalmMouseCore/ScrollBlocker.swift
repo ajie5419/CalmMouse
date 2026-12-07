@@ -49,13 +49,20 @@ public struct ScrollRewrite: Equatable, Sendable {
     public var swapAxes: Bool
     /// Negate both deltas.
     public var invert: Bool
-    /// Multiplier applied to both deltas (1.0 = unchanged).
-    public var scale: Double
+    /// Multipliers applied to horizontal (X) and vertical (Y) deltas (1.0 = unchanged).
+    public var scaleX: Double
+    public var scaleY: Double
+    /// Convenience accessor for uniform scale (returns `scaleY`).
+    public var scale: Double {
+        get { scaleY }
+        set { scaleX = newValue; scaleY = newValue }
+    }
     public var addModifiers: ModifierCombo
     public var removeModifiers: ModifierCombo
 
     public init(phase: ScrollPhase, momentum: MomentumPhase, zeroX: Bool = false, zeroY: Bool = false,
                 swapAxes: Bool = false, invert: Bool = false, scale: Double = 1.0,
+                scaleX: Double? = nil, scaleY: Double? = nil,
                 addModifiers: ModifierCombo = [], removeModifiers: ModifierCombo = []) {
         self.phase = phase
         self.momentum = momentum
@@ -63,7 +70,8 @@ public struct ScrollRewrite: Equatable, Sendable {
         self.zeroY = zeroY
         self.swapAxes = swapAxes
         self.invert = invert
-        self.scale = scale
+        self.scaleX = scaleX ?? scale
+        self.scaleY = scaleY ?? scale
         self.addModifiers = addModifiers
         self.removeModifiers = removeModifiers
     }
@@ -71,7 +79,8 @@ public struct ScrollRewrite: Equatable, Sendable {
     /// True when applying this rewrite would leave the event exactly as it arrived.
     public func isNoop(for e: ScrollEvent) -> Bool {
         phase == e.phase && momentum == e.momentum && !swapAxes && !invert
-            && abs(scale - 1.0) < 1e-6
+            && (abs(scaleX - 1.0) < 1e-6 || e.deltaX == 0)
+            && (abs(scaleY - 1.0) < 1e-6 || e.deltaY == 0)
             && addModifiers.isEmpty && removeModifiers.isEmpty
             && (!zeroX || e.deltaX == 0) && (!zeroY || e.deltaY == 0)
     }
@@ -438,7 +447,8 @@ public final class ScrollBlocker {
                 scale *= min(max(accel, 0.25), 4.0)
             }
         }
-        r.scale = scale
+        r.scaleY = scale
+        r.scaleX = scale * config.horizontalScrollSpeed
 
         // Axis lock: once a gesture commits to an axis, zero the other one.
         if config.axisLock {
