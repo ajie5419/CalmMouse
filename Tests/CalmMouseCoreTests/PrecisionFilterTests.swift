@@ -184,4 +184,29 @@ final class PrecisionFilterTests: XCTestCase {
         // Fast flick (>= 18 pt) bypasses smoothing with zero lag
         XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.02, phase: .changed, deltaY: 25.0)), .pass)
     }
+
+    func testEdgeSuppressDoesNotKillMomentumWhenScrollingFingerLifts() {
+        var c = BlockerConfig()
+        c.momentumEnabled = true
+        c.momentumDecay = 1.0
+        let b = ScrollBlocker(config: c)
+
+        // Real scroll starts while thumb grips edge (edgeSuppressActive = false because 2nd finger is active)
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.00, phase: .began, deltaY: -12)), .pass)
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.01, phase: .changed, deltaY: -15)), .pass)
+
+        // Scrolling finger lifts while thumb stays on edge -> Multitouch sets edgeSuppressActive = true
+        // BEFORE macOS delivers the trailing .changed/.ended and momentum events!
+        b.edgeSuppressActive = true
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.02, phase: .changed, deltaY: -6)), .pass)
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.03, phase: .ended, deltaY: 0)), .pass)
+
+        // Momentum must glide completely undisturbed
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.04, phase: .none, momentum: .began, deltaY: -10)), .pass)
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.05, phase: .none, momentum: .continued, deltaY: -8)), .pass)
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.06, phase: .none, momentum: .ended, deltaY: 0)), .pass)
+
+        // But a brand-new accidental edge-only scroll gesture IS still blocked
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 1.00, phase: .began, deltaY: -4)), .drop)
+    }
 }

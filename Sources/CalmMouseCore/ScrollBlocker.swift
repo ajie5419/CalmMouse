@@ -248,7 +248,7 @@ public final class ScrollBlocker {
     }
 
     public func isBlocking(at t: TimeInterval) -> Bool {
-        if externalSuppressActive || edgeSuppressActive || t < externalSuppressUntil { return true }
+        if externalSuppressActive || t < externalSuppressUntil { return true }
         guard config.blockScrollWhileClicked else { return false }
         return !buttonsDown.isEmpty || t < blockUntil
     }
@@ -285,11 +285,15 @@ public final class ScrollBlocker {
 
     private func handleGesture(_ e: ScrollEvent) -> ScrollDecision {
         let blocking = isBlocking(at: e.timestamp)
+        // Edge-only grip suppression only blocks a NEW gesture from starting; it must never
+        // abort an already-visible scroll whose finger just lifted (leaving a gripping thumb
+        // on the side edge) or kill its trailing momentum.
+        let edgeBlocksNew = edgeSuppressActive && visible == nil
 
         switch e.phase {
         case .mayBegin:
             beginNewGesture()
-            if blocking {
+            if blocking || edgeBlocksNew {
                 suppressingGesture = true
                 return .drop
             }
@@ -300,7 +304,7 @@ public final class ScrollBlocker {
             // `began` unambiguously starts a gesture. Unless we passed a `mayBegin` for this very
             // gesture, reset — this also recovers if a previous gesture's `ended` got lost.
             if visible != .mayBegin { beginNewGesture() }
-            if blocking {
+            if blocking || edgeBlocksNew {
                 return suppressVisibleGesture(e)
             }
             return passGesture(e)
