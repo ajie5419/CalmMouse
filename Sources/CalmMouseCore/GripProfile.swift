@@ -66,19 +66,21 @@ public struct GripProfile: Equatable, Codable, Sendable {
     }
 
     /// Confidence-blended left edge rejection margin based on user's actual left-side grip.
+    /// Clamped to at most 8% so a normal index/middle finger is never swallowed as an edge graze.
     public func effectiveLeftEdgeMargin(base: Double) -> Double {
         guard base > 0.001 else { return 0 }
         let weight = min(1.0, Double(leftEdgeSamples) / 20.0)
-        let learned = min(max(leftEdgeGripMaxX + 0.012, 0.02), 0.15)
-        return base * (1.0 - weight) + learned * weight
+        let learned = min(max(leftEdgeGripMaxX + 0.008, 0.02), 0.08)
+        return min(base * (1.0 - weight) + learned * weight, 0.08)
     }
 
     /// Confidence-blended right edge rejection margin based on user's actual right-side grip.
+    /// Clamped to at most 8% so a normal middle finger resting near x ≈ 0.85 is never rejected.
     public func effectiveRightEdgeMargin(base: Double) -> Double {
         guard base > 0.001 else { return 0 }
         let weight = min(1.0, Double(rightEdgeSamples) / 20.0)
-        let learned = min(max((1.0 - rightEdgeGripMinX) + 0.012, 0.02), 0.15)
-        return base * (1.0 - weight) + learned * weight
+        let learned = min(max((1.0 - rightEdgeGripMinX) + 0.008, 0.02), 0.08)
+        return min(base * (1.0 - weight) + learned * weight, 0.08)
     }
 
     /// Confidence-blended pre-click detector thresholds calibrated to the user's fingertip size.
@@ -223,11 +225,11 @@ public final class GripLearner {
                 tracked[i].lastRestRecordedAt = t
                 profile.depositResting(x: touch.x, y: touch.y)
                 profile.restingSamples += 1
-                if touch.x < 0.16 {
+                if touch.x < 0.08 {
                     let alpha = profile.leftEdgeSamples < 10 ? 0.25 : 0.08
                     profile.leftEdgeGripMaxX = profile.leftEdgeGripMaxX * (1 - alpha) + touch.x * alpha
                     profile.leftEdgeSamples += 1
-                } else if touch.x > 0.84 {
+                } else if touch.x > 0.92 {
                     let alpha = profile.rightEdgeSamples < 10 ? 0.25 : 0.08
                     profile.rightEdgeGripMinX = profile.rightEdgeGripMinX * (1 - alpha) + touch.x * alpha
                     profile.rightEdgeSamples += 1

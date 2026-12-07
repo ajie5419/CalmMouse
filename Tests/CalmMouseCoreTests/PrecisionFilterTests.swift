@@ -134,6 +134,13 @@ final class PrecisionFilterTests: XCTestCase {
         let r3 = f.filter([TouchSample(id: 2, x: 0.96, y: 0.50)])
         XCTAssertEqual(r3.touches.map(\.id), [2])
         XCTAssertFalse(r3.edgeOnly)
+
+        // Touch 3 starts on the right edge, then deliberately slides (> 0.035) -> promoted immediately
+        let r4 = f.filter([TouchSample(id: 3, x: 0.95, y: 0.50)])
+        XCTAssertTrue(r4.edgeOnly)
+        let r5 = f.filter([TouchSample(id: 3, x: 0.95, y: 0.55)])
+        XCTAssertEqual(r5.touches.map(\.id), [3])
+        XCTAssertFalse(r5.edgeOnly)
     }
 
     func testSmartAxisLockSwitchesAxisOnDeliberateTurn() {

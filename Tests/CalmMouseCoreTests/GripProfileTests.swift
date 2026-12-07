@@ -4,13 +4,19 @@ import XCTest
 final class GripProfileTests: XCTestCase {
     func testLearnerAccumulatesRestingAndEdgeBounds() {
         let learner = GripLearner()
-        // Initial landing on the right edge (x = 0.90)
-        XCTAssertFalse(learner.handleFrame([TouchSample(id: 1, x: 0.90, y: 0.50, size: 0.6)], at: 1.00))
-        // Stationary for 0.40 s -> resting sample + right edge bound update
-        XCTAssertTrue(learner.handleFrame([TouchSample(id: 1, x: 0.905, y: 0.502, size: 0.6)], at: 1.45))
+        // Initial landing on the thin right edge lip (x = 0.94)
+        XCTAssertFalse(learner.handleFrame([TouchSample(id: 1, x: 0.94, y: 0.50, size: 0.6)], at: 1.00))
+        // Stationary for 0.45 s -> resting sample + right edge bound update
+        XCTAssertTrue(learner.handleFrame([TouchSample(id: 1, x: 0.945, y: 0.502, size: 0.6)], at: 1.45))
         XCTAssertEqual(learner.profile.restingSamples, 1)
         XCTAssertEqual(learner.profile.rightEdgeSamples, 1)
-        XCTAssertGreaterThan(learner.profile.restingGrid[GripProfile.cellIndex(x: 0.905, y: 0.502)], 0)
+        XCTAssertLessThanOrEqual(learner.profile.effectiveRightEdgeMargin(base: 0.06), 0.08)
+        XCTAssertGreaterThan(learner.profile.restingGrid[GripProfile.cellIndex(x: 0.945, y: 0.502)], 0)
+
+        // Normal middle finger resting at x = 0.85 must NOT be counted as an edge graze
+        _ = learner.handleFrame([TouchSample(id: 2, x: 0.85, y: 0.60, size: 0.6)], at: 2.00)
+        _ = learner.handleFrame([TouchSample(id: 2, x: 0.852, y: 0.601, size: 0.6)], at: 2.45)
+        XCTAssertEqual(learner.profile.rightEdgeSamples, 1)
     }
 
     func testLearnerEstimatesWristScrollTiltAndBlockerStraightensIt() {

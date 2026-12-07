@@ -70,13 +70,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.settings.enabled else { return }
             let cfg = self.blocker.config
             guard !cfg.disableScrollEntirely, !cfg.blockHorizontalScroll else { return }
+            let momentum = cfg.momentumEnabled ? cfg.momentumDecay : 0.0
             if case .ended = output {
-                self.tapToClick.postSyntheticHorizontalScroll(output, scale: 1.0, reverse: cfg.reverseMagicMouseScroll)
+                self.tapToClick.postSyntheticHorizontalScroll(
+                    output, scale: 1.0, reverse: cfg.reverseMagicMouseScroll,
+                    smoothing: cfg.scrollSmoothing, momentumDecay: momentum
+                )
                 return
             }
             guard !self.blocker.isBlocking(at: MachTime.now()) else { return }
             let scale = cfg.scrollSpeed * cfg.horizontalScrollSpeed
-            self.tapToClick.postSyntheticHorizontalScroll(output, scale: scale, reverse: cfg.reverseMagicMouseScroll)
+            self.tapToClick.postSyntheticHorizontalScroll(
+                output, scale: scale, reverse: cfg.reverseMagicMouseScroll,
+                smoothing: cfg.scrollSmoothing, momentumDecay: momentum
+            )
         }
         tapToClick.onEdgeOnlyTouchChanged = { [weak self] edgeOnly in
             self?.blocker.edgeSuppressActive = edgeOnly

@@ -215,22 +215,34 @@ public final class EdgeRejectionFilter {
     }
 
     /// Tiny reused arrays (<= 5 fingers) — zero heap allocations on the 90Hz hot path.
-    private var rejectedIDs: [Int] = []
+    private struct RejectedEntry {
+        var id: Int
+        var originX: Double
+        var originY: Double
+    }
+    private var rejected: [RejectedEntry] = []
     private var seenIDs: [Int] = []
 
     public init(margin: Double = 0.06) {
         self.leftMargin = margin
         self.rightMargin = margin
-        rejectedIDs.reserveCapacity(6)
+        rejected.reserveCapacity(6)
         seenIDs.reserveCapacity(6)
     }
 
     public func reset() {
-        rejectedIDs.removeAll(keepingCapacity: true)
+        rejected.removeAll(keepingCapacity: true)
         seenIDs.removeAll(keepingCapacity: true)
     }
 
+    private func isRejected(_ id: Int) -> Bool {
+        for r in rejected where r.id == id { return true }
+        return false
+    }
+
     /// Filters out edge-originated grip touches and reports whether *only* edge touches are present.
+    /// If a touch that started on the edge deliberately slides (> 0.035), it is promoted so
+    /// right-finger scrolling never stutters.
     public func filter(_ touches: [TouchSample]) -> (touches: [TouchSample], edgeOnly: Bool) {
         guard leftMargin > 0.001 || rightMargin > 0.001 else {
             if !seenIDs.isEmpty { reset() }
@@ -247,31 +259,46 @@ public final class EdgeRejectionFilter {
             return false
         }
 
-        if !rejectedIDs.isEmpty {
-            rejectedIDs.removeAll { !touchesContain($0) }
+        if !rejected.isEmpty {
+            rejected.removeAll { !touchesContain($0.id) }
         }
         if !seenIDs.isEmpty {
             seenIDs.removeAll { !touchesContain($0) }
         }
 
         let rightBound = 1.0 - rightMargin
+        let promoteDistSq = 0.035 * 0.035
         for touch in touches {
             if !seenIDs.contains(touch.id) {
                 seenIDs.append(touch.id)
                 if touch.x < leftMargin || touch.x > rightBound {
-                    rejectedIDs.append(touch.id)
+                    rejected.append(RejectedEntry(id: touch.id, originX: touch.x, originY: touch.y))
+                }
+            } else if !rejected.isEmpty {
+                // Promote a deliberately sliding finger out of edge rejection.
+                var idx = rejected.count - 1
+                while idx >= 0 {
+                    if rejected[idx].id == touch.id {
+                        let dx = touch.x - rejected[idx].originX
+                        let dy = touch.y - rejected[idx].originY
+                        if dx * dx + dy * dy >= promoteDistSq {
+                            rejected.remove(at: idx)
+                        }
+                        break
+                    }
+                    idx -= 1
                 }
             }
         }
 
         // Fast path (99% of frames): no rejected touches -> return input array directly with zero copy!
-        if rejectedIDs.isEmpty {
+        if rejected.isEmpty {
             return (touches, false)
         }
-        if rejectedIDs.count >= touches.count {
+        if rejected.count >= touches.count {
             return ([], true)
         }
-        let accepted = touches.filter { !rejectedIDs.contains($0.id) }
+        let accepted = touches.filter { !isRejected($0.id) }
         return (accepted, accepted.isEmpty)
     }
 }

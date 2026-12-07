@@ -63,6 +63,14 @@ final class TapController {
     /// Cached macOS Natural Scrolling preference (refreshed every 5s instead of 90x/sec).
     private var cachedNaturalScroll: Bool = true
     private var lastNaturalScrollCheck: TimeInterval = -.infinity
+    /// Smoothing & momentum coast state for synthetic resting-finger horizontal scroll.
+    private var synthSmoothX: Double = 0
+    private var synthSmoothInit = false
+    private var synthLastAt: TimeInterval = 0
+    private var synthVelocityX: Double = 0
+    private var synthCoastTimer: Timer?
+    private var synthCoastVelocity: Double = 0
+    private var synthCoastBegan = false
     /// Tracks whether the previous Multitouch C callback was empty so idle frames skip main-queue hops.
     fileprivate var lastCallbackWasEmpty = true
 
@@ -130,6 +138,7 @@ final class TapController {
         recognizer.reset()
         gestures.reset()
         restingHorizontalScroll.reset()
+        stopSyntheticCoast(sendEnd: false)
         edgeRejection.reset()
         if lastEdgeOnly {
             lastEdgeOnly = false
@@ -173,6 +182,7 @@ final class TapController {
     // MARK: Context from the event tap (main thread)
 
     func physicalButton(isDown: Bool, at t: TimeInterval) {
+        if isDown { stopSyntheticCoast(sendEnd: true) }
         gestures.physicalButton(isDown: isDown, at: t)
         restingHorizontalScroll.physicalButton(isDown: isDown)
         handle(recognizer.physicalButton(isDown: isDown, at: t))
@@ -207,7 +217,9 @@ final class TapController {
             if preClick.detect(activeTouches) {
                 onPreClickDetected?()
             }
-            if let hScroll = restingHorizontalScroll.handleFrame(activeTouches, at: t) {
+            // Feed raw touches so a resting finger near the right edge still counts as the
+            // resting anchor for two-finger horizontal scroll synthesis.
+            if let hScroll = restingHorizontalScroll.handleFrame(touches, at: t) {
                 onRestingHorizontalScroll?(hScroll)
             }
 
@@ -360,9 +372,11 @@ final class TapController {
         log.info("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
     }
 
-    /// Synthesizes a smooth continuous horizontal scroll event when one finger rests on the
-    /// Magic Mouse while another finger swipes horizontally.
-    func postSyntheticHorizontalScroll(_ output: RestingHorizontalScrollOutput, scale: Double, reverse: Bool) {
+    /// Synthesizes a smooth continuous horizontal scroll event (with adaptive low-speed
+    /// smoothing and gentle momentum coast) when one finger rests while another swipes.
+    func postSyntheticHorizontalScroll(_ output: RestingHorizontalScrollOutput, scale: Double,
+                                       reverse: Bool, smoothing: Double = 0.0,
+                                       momentumDecay: Double = 0.0) {
         let now = MachTime.now()
         if now - lastNaturalScrollCheck >= 5.0 {
             lastNaturalScrollCheck = now
@@ -374,21 +388,84 @@ final class TapController {
         let sign: Double = (cachedNaturalScroll ? 1.0 : -1.0) * (reverse ? -1.0 : 1.0)
         let pointsPerUnit = 520.0
 
-        let phaseRaw: Int64
-        let pointX: Double
         switch output {
         case .began(let dx):
-            phaseRaw = 1
-            pointX = dx * pointsPerUnit * scale * sign
-        case .changed(let dx):
-            phaseRaw = 2
-            pointX = dx * pointsPerUnit * scale * sign
-            if abs(pointX) < 0.05 { return }
-        case .ended:
-            phaseRaw = 4
-            pointX = 0
-        }
+            stopSyntheticCoast(sendEnd: true)
+            let rawX = dx * pointsPerUnit * scale * sign
+            synthSmoothX = rawX
+            synthSmoothInit = true
+            synthLastAt = now
+            synthVelocityX = 0
+            emitSyntheticHorizontalEvent(pointX: rawX, scrollPhase: 1, momentumPhase: 0)
 
+        case .changed(let dx):
+            let rawX = dx * pointsPerUnit * scale * sign
+            let dt = max(now - synthLastAt, 0.004)
+            synthLastAt = now
+
+            var outX = rawX
+            if smoothing > 0.01 && synthSmoothInit {
+                let mag = abs(rawX)
+                let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
+                let w = min(max(smoothing, 0.0), 1.0) * 0.65 * speedFactor
+                let alpha = 1.0 - w
+                synthSmoothX = alpha * rawX + w * synthSmoothX
+                outX = synthSmoothX
+            } else {
+                synthSmoothX = rawX
+                synthSmoothInit = true
+            }
+
+            let instVel = outX / dt
+            synthVelocityX = synthVelocityX * 0.55 + instVel * 0.45
+            if abs(outX) < 0.05 { return }
+            emitSyntheticHorizontalEvent(pointX: outX, scrollPhase: 2, momentumPhase: 0)
+
+        case .ended:
+            emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 4, momentumPhase: 0)
+            synthSmoothInit = false
+            // Start gentle momentum coast if the user flicked fast enough and momentum is enabled.
+            if momentumDecay > 0.05 && abs(synthVelocityX) > 120.0 && (now - synthLastAt) < 0.06 {
+                startSyntheticCoast(initialVelocity: synthVelocityX, decay: momentumDecay)
+            }
+            synthVelocityX = 0
+        }
+    }
+
+    private func startSyntheticCoast(initialVelocity: Double, decay: Double) {
+        stopSyntheticCoast(sendEnd: false)
+        // Frame step at 60Hz; higher `decay` (0...1) means longer glide.
+        let dt = 1.0 / 60.0
+        let damping = 0.80 + min(max(decay, 0.0), 1.0) * 0.14 // 0.80...0.94 per 60Hz tick
+        synthCoastVelocity = initialVelocity * dt
+        synthCoastBegan = false
+        let timer = Timer(timeInterval: dt, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if abs(self.synthCoastVelocity) < 0.35 {
+                self.stopSyntheticCoast(sendEnd: true)
+                return
+            }
+            let phase: Int64 = self.synthCoastBegan ? 2 : 1
+            self.synthCoastBegan = true
+            self.emitSyntheticHorizontalEvent(pointX: self.synthCoastVelocity, scrollPhase: 0, momentumPhase: phase)
+            self.synthCoastVelocity *= damping
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        synthCoastTimer = timer
+    }
+
+    private func stopSyntheticCoast(sendEnd: Bool) {
+        guard let timer = synthCoastTimer else { return }
+        timer.invalidate()
+        synthCoastTimer = nil
+        if sendEnd && synthCoastBegan {
+            emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 0, momentumPhase: 3)
+        }
+        synthCoastBegan = false
+        synthCoastVelocity = 0
+    }
+
+    private func emitSyntheticHorizontalEvent(pointX: Double, scrollPhase: Int64, momentumPhase: Int64) {
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.localEventsSuppressionInterval = 0
         guard let event = CGEvent(
@@ -401,8 +478,8 @@ final class TapController {
         ) else { return }
         event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticScrollTag)
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseRaw)
-        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
         // Line delta first (setting it overwrites point/fixed deltas), then point and fixed.
         event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 8.0).rounded()))
         event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(pointX.rounded()))
