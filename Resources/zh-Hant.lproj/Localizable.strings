@@ -7,6 +7,9 @@
 "CalmMouse enabled" = "啟用 CalmMouse";
 "mosE enabled" = "啟用 mosE";
 "mosE makes Magic Mouse work better" = "mosE 讓巧控滑鼠更好用";
+"Show battery in menu bar" = "在選單列顯示電量";
+"Three-finger middle click" = "三指輕點中鍵";
+"Tap with three fingers to middle-click.\nWorks even when Tap to click is off." = "三指輕點即可觸發中鍵。\n即使關閉輕點來點按也可用。";
 "Don't scroll while clicking" = "點按時不捲動";
 "Keep gliding after a swipe" = "輕掃後繼續滑動";
 "Scroll in straight lines" = "沿直線捲動";

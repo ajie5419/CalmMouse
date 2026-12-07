@@ -97,6 +97,14 @@ public struct TapConfig: Equatable, Sendable {
     /// Two-finger drag: rest two fingers on the surface together (no tap needed), move the
     /// mouse to drag, lift to drop. Independent of tap-and-drag. Off by default.
     public var twoFingerDrag: Bool = false
+    /// Three-finger tap to middle-click. Works even when single-finger tap-to-click is off.
+    public var threeFingerMiddleClick: Bool = false
+    /// Maximum duration for a three-finger tap to count as a middle-click.
+    public var threeFingerMaxDuration: TimeInterval = 0.35
+    /// Maximum surface travel per finger during a three-finger tap.
+    public var threeFingerMaxMovement: Double = 0.08
+    /// Maximum age of an existing touch to join a fresh three-finger tap.
+    public var threeFingerLandingWindow: TimeInterval = 0.25
     /// The two fingers must land within this of each other — deliberate placement lands as a
     /// pair; incidental grip contacts accumulate one by one.
     public var twoFingerPairWindow: TimeInterval = 0.15
@@ -149,6 +157,8 @@ public enum TapEvent: Equatable, Sendable {
     case tap
     /// Post a RIGHT click (down+up) at the cursor — tap-to-right-click matched this tap.
     case rightTap
+    /// Post a MIDDLE click (down+up) at the cursor — three-finger tap matched.
+    case middleTap
     /// Tap-and-drag: press the button down and keep it down.
     case dragBegan
     /// The drag finger lifted. If the press was already posted, release the button; if the
@@ -193,11 +203,17 @@ public final class TapRecognizer {
     /// Recent strong scroll events (time, magnitude) inside `scrollBurstWindow`.
     private var scrollBurst: [(t: TimeInterval, magnitude: Double)] = []
     public private(set) var tapCount = 0
+    public private(set) var middleTapCount = 0
     /// Touches currently carrying the drag (one for tap-and-drag, two for two-finger drag).
     private var dragIDs: Set<Int> = []
     private var dragIsPair = false
     private var pairArmedAt: TimeInterval = 0
     private var pairPressSent = false
+    /// Three-finger tap state (for middle-click).
+    private var threeFingerActive = false
+    private var threeFingerStartTime: TimeInterval = 0
+    private var threeFingerOrigins: [Int: (x: Double, y: Double)] = [:]
+    private var threeFingerInvalidated = false
     /// Where/when the last accepted tap happened — the anchor for tap-and-drag.
     private var lastTapAt: TimeInterval = -.infinity
     private var lastTapX: Double = 0
@@ -247,6 +263,7 @@ public final class TapRecognizer {
                 lastDragEnded = t
                 events.append(.dragCancelled)
             }
+            if threeFingerActive { threeFingerInvalidated = true }
             for id in tracks.keys { tracks[id]?.invalidated = true }
         } else {
             lastButtonUp = t
@@ -263,6 +280,7 @@ public final class TapRecognizer {
         if deltaMagnitude > 0 { lastAnyScroll = t }
         guard deltaMagnitude >= config.scrollActivityThreshold else { return [] }
         lastScroll = t
+        if threeFingerActive { threeFingerInvalidated = true }
         for (id, track) in tracks where !track.isDrag { tracks[id]?.invalidated = true }
 
         // Scroll-burst drag cancellation: see scrollBurstWindow above.
@@ -302,6 +320,9 @@ public final class TapRecognizer {
         tracks.removeAll()
         dragIDs.removeAll()
         dragIsPair = false
+        threeFingerActive = false
+        threeFingerOrigins.removeAll()
+        threeFingerInvalidated = false
         buttonIsDown = false
     }
 
@@ -317,10 +338,13 @@ public final class TapRecognizer {
     @discardableResult
     public func handleFrame(_ touches: [TouchSample], at t: TimeInterval,
                             cursorMoving: Bool = false) -> [TapEvent] {
-        guard config.enabled else {
+        guard config.enabled || config.threeFingerMiddleClick else {
             let wasDragging = !dragIDs.isEmpty
             tracks.removeAll()
             dragIDs.removeAll()
+            threeFingerActive = false
+            threeFingerOrigins.removeAll()
+            threeFingerInvalidated = false
             return wasDragging ? [.dragCancelled] : []
         }
 
@@ -328,9 +352,13 @@ public final class TapRecognizer {
         var seen = Set<Int>()
         let crowded = touches.count > 1
 
+        if let middleEvent = updateThreeFingerTap(touches, at: t) {
+            events.append(middleEvent)
+        }
+
         // Two-finger drag: detect the pair BEFORE the update loop below poisons concurrent
         // touches. Exactly two contacts, landed together, still, deliberate.
-        if armTwoFingerPair(touches, at: t) {
+        if config.enabled && !threeFingerActive && armTwoFingerPair(touches, at: t) {
             events.append(.dragBegan)
         }
         // The pair's long-press clock: hold it long enough and the button presses down —
@@ -372,7 +400,7 @@ public final class TapRecognizer {
                         }
                     }
                 }
-            } else if beginsDrag(touch, at: t) {
+            } else if config.enabled && beginsDrag(touch, at: t) {
                 dragIDs = [touch.id]
                 dragIsPair = false
                 tracks[touch.id] = Track(startTime: t, startX: touch.x, startY: touch.y,
@@ -386,7 +414,7 @@ public final class TapRecognizer {
                     peakSize: touch.size,
                     // Born under a click, next to another finger, or right after real scrolling:
                     // never a tap. (The scroll check here catches "finger lands to stop coasting".)
-                    invalidated: crowded || buttonIsDown || (t - lastScroll) < config.scrollCooldown
+                    invalidated: threeFingerActive || crowded || buttonIsDown || (t - lastScroll) < config.scrollCooldown
                 )
             }
         }
@@ -404,7 +432,7 @@ public final class TapRecognizer {
                     lastDragEnded = t
                     events.append(wasPair ? .dragCancelled : .dragEnded)
                 }
-            } else if isTap(track, liftedAt: t) {
+            } else if config.enabled && isTap(track, liftedAt: t) {
                 tapCount += 1
                 let kind = tapKind(track, at: t)
                 if kind == .rightTap {
@@ -420,6 +448,68 @@ public final class TapRecognizer {
             }
         }
         return events
+    }
+
+    /// Tracks a three-finger tap for middle-click. Fires `.middleTap` once all three fingers lift
+    /// cleanly within `threeFingerMaxDuration` and `threeFingerMaxMovement`.
+    private func updateThreeFingerTap(_ touches: [TouchSample], at t: TimeInterval) -> TapEvent? {
+        guard config.threeFingerMiddleClick else {
+            threeFingerActive = false
+            threeFingerOrigins.removeAll()
+            threeFingerInvalidated = false
+            return nil
+        }
+
+        if !threeFingerActive {
+            guard touches.count == 3, !buttonIsDown, dragIDs.isEmpty,
+                  t - lastScroll >= config.scrollCooldown,
+                  t - lastButtonUp >= config.buttonCooldown else { return nil }
+            var earliestStart = t
+            for touch in touches {
+                if let existing = tracks[touch.id] {
+                    if t - existing.startTime > config.threeFingerLandingWindow { return nil }
+                    if existing.maxMovement > config.threeFingerMaxMovement { return nil }
+                    earliestStart = min(earliestStart, existing.startTime)
+                }
+            }
+            threeFingerActive = true
+            threeFingerStartTime = earliestStart
+            threeFingerInvalidated = false
+            threeFingerOrigins = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, ($0.x, $0.y)) })
+            for touch in touches { tracks[touch.id]?.invalidated = true }
+            return nil
+        }
+
+        if touches.isEmpty {
+            let valid = !threeFingerInvalidated
+                && !buttonIsDown
+                && (t - threeFingerStartTime) <= config.threeFingerMaxDuration
+                && (t - lastScroll) >= config.scrollCooldown
+                && (t - lastButtonUp) >= config.buttonCooldown
+            threeFingerActive = false
+            threeFingerOrigins.removeAll()
+            threeFingerInvalidated = false
+            if valid {
+                middleTapCount += 1
+                lastTapAt = -.infinity
+                return .middleTap
+            }
+            return nil
+        }
+
+        if buttonIsDown || touches.count > 3 || (t - threeFingerStartTime) > config.threeFingerMaxDuration {
+            threeFingerInvalidated = true
+        }
+        for touch in touches {
+            if let origin = threeFingerOrigins[touch.id] {
+                let dx = touch.x - origin.x
+                let dy = touch.y - origin.y
+                if (dx * dx + dy * dy).squareRoot() > config.threeFingerMaxMovement {
+                    threeFingerInvalidated = true
+                }
+            }
+        }
+        return nil
     }
 
     /// Two fingers arm a drag when they land as a deliberate pair: together in time, both

@@ -41,10 +41,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
         // A device just sent its first event: a mouse was connected or woke up. Look again,
         // but not inside the tap callback, which the WindowServer is waiting on.
-        tap.onNewDevice = { [weak self] in DispatchQueue.main.async { self?.mice.refresh() } }
+        tap.onNewDevice = { [weak self] in
+            DispatchQueue.main.async {
+                self?.mice.refresh()
+                self?.battery.poll()
+            }
+        }
         mice.refresh()
         // A mouse waking up or being connected with no window open.
-        pointerSpeed.onMouseAppeared = { [weak self] in self?.mice.refresh() }
+        pointerSpeed.onMouseAppeared = { [weak self] in
+            self?.mice.refresh()
+            self?.battery.poll()
+        }
 
         applySettings()
 
@@ -147,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Posting the synthetic clicks needs the same Accessibility grant as the event tap,
         // so tap-to-click rides the same lifecycle.
         if TapController.shouldRun(enabled: settings.enabled, tapToClick: settings.tapToClick,
+                                   threeFingerMiddleClick: settings.threeFingerMiddleClick,
                                    mouseType: settings.mouseType) {
             tapToClick.start()
         } else {
@@ -201,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Status item
 
     private func buildStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = Self.icon(named: "magicmouse.fill")
 
         let menu = NSMenu()
@@ -265,6 +274,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Only a deliberate pause dims the icon. Something that needs the user's attention must
         // stay at full strength — a faint warning in a crowded menu bar is no warning at all.
         button.appearsDisabled = trusted && !settings.enabled
+
+        if settings.showBatteryInMenuBar, let percent = battery.latest?.percent {
+            button.title = " \(percent)%"
+            button.imagePosition = .imageLeading
+        } else {
+            button.title = ""
+            button.imagePosition = .imageOnly
+        }
     }
 
     private func refreshMenu() {

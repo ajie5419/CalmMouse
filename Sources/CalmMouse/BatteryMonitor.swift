@@ -33,8 +33,8 @@ final class BatteryMonitor {
         requestNotificationAuthorization()
         poll()
         timer?.invalidate()
-        // Battery level moves slowly; every 5 minutes is plenty and costs nothing.
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+        // Poll every minute so the menu-bar battery readout stays fresh at negligible cost.
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.poll()
         }
     }

@@ -31,10 +31,12 @@ final class Settings: ObservableObject {
         static let tapRightClickMode = "tapRightClickMode"
         static let tapAndDrag = "tapAndDrag"
         static let twoFingerDrag = "twoFingerDrag"
+        static let threeFingerMiddleClick = "threeFingerMiddleClick"
         static let tapZoneEnabled = "tapZoneEnabled"
         static let tapZoneDepth = "tapZoneDepth"
         static let batteryWarningEnabled = "batteryWarningEnabled"
         static let batteryWarningThreshold = "batteryWarningThreshold"
+        static let showBatteryInMenuBar = "showBatteryInMenuBar"
         static let treatUnknownContinuousAsMagicMouse = "treatUnknownContinuousAsMagicMouse"
         static let mouseType = "mouseType"
         static let rememberedMouseKinds = "rememberedMouseKinds"
@@ -121,10 +123,12 @@ final class Settings: ObservableObject {
     @Published var tapRightClickMode: RightClickMode { didSet { d.set(tapRightClickMode.rawValue, forKey: Key.tapRightClickMode); changed() } }
     @Published var tapAndDrag: Bool { didSet { d.set(tapAndDrag, forKey: Key.tapAndDrag); changed() } }
     @Published var twoFingerDrag: Bool { didSet { d.set(twoFingerDrag, forKey: Key.twoFingerDrag); changed() } }
+    @Published var threeFingerMiddleClick: Bool { didSet { d.set(threeFingerMiddleClick, forKey: Key.threeFingerMiddleClick); changed() } }
     @Published var tapZoneEnabled: Bool { didSet { d.set(tapZoneEnabled, forKey: Key.tapZoneEnabled); changed() } }
     @Published var tapZoneDepth: Double { didSet { d.set(tapZoneDepth, forKey: Key.tapZoneDepth); changed() } }
     @Published var batteryWarningEnabled: Bool { didSet { d.set(batteryWarningEnabled, forKey: Key.batteryWarningEnabled); changed() } }
     @Published var batteryWarningThreshold: Int { didSet { d.set(batteryWarningThreshold, forKey: Key.batteryWarningThreshold); changed() } }
+    @Published var showBatteryInMenuBar: Bool { didSet { d.set(showBatteryInMenuBar, forKey: Key.showBatteryInMenuBar); changed() } }
     @Published var treatUnknownContinuousAsMagicMouse: Bool { didSet { d.set(treatUnknownContinuousAsMagicMouse, forKey: Key.treatUnknownContinuousAsMagicMouse); changed() } }
     @Published var mouseType: MouseTypeSetting { didSet { d.set(mouseType.rawValue, forKey: Key.mouseType); changed() } }
     @Published var reverseMagicMouseScroll: Bool { didSet { d.set(reverseMagicMouseScroll, forKey: Key.reverseMagicMouseScroll); changed() } }
@@ -155,10 +159,12 @@ final class Settings: ObservableObject {
             Key.tapRightClickMode: RightClickMode.rightSide.rawValue,
             Key.tapAndDrag: false,
             Key.twoFingerDrag: false,
+            Key.threeFingerMiddleClick: false,
             Key.tapZoneEnabled: false,
             Key.tapZoneDepth: 0.5,
             Key.batteryWarningEnabled: true,
             Key.batteryWarningThreshold: 15,
+            Key.showBatteryInMenuBar: true,
             // Documented escape hatch (README → Troubleshooting) for Magic Mouse variants the
             // device identification doesn't recognise; defaults-only, no UI.
             Key.treatUnknownContinuousAsMagicMouse: false,
@@ -180,10 +186,12 @@ final class Settings: ObservableObject {
         tapRightClickMode = RightClickMode(rawValue: d.string(forKey: Key.tapRightClickMode) ?? "") ?? .rightSide
         tapAndDrag = d.bool(forKey: Key.tapAndDrag)
         twoFingerDrag = d.bool(forKey: Key.twoFingerDrag)
+        threeFingerMiddleClick = d.bool(forKey: Key.threeFingerMiddleClick)
         tapZoneEnabled = d.bool(forKey: Key.tapZoneEnabled)
         tapZoneDepth = d.double(forKey: Key.tapZoneDepth)
         batteryWarningEnabled = d.bool(forKey: Key.batteryWarningEnabled)
         batteryWarningThreshold = d.integer(forKey: Key.batteryWarningThreshold)
+        showBatteryInMenuBar = d.bool(forKey: Key.showBatteryInMenuBar)
         treatUnknownContinuousAsMagicMouse = d.bool(forKey: Key.treatUnknownContinuousAsMagicMouse)
         mouseType = MouseTypeSetting(rawValue: d.string(forKey: Key.mouseType) ?? "") ?? .automatic
         reverseMagicMouseScroll = d.bool(forKey: Key.reverseMagicMouseScroll)
@@ -237,6 +245,7 @@ final class Settings: ObservableObject {
         c.dragWindow = NSEvent.doubleClickInterval
         c.doubleTapWindow = NSEvent.doubleClickInterval
         c.twoFingerDrag = twoFingerDrag
+        c.threeFingerMiddleClick = threeFingerMiddleClick
         c.tapZoneEnabled = tapZoneEnabled
         c.tapZoneDepth = min(max(tapZoneDepth, 0.25), 0.75)
         return c

@@ -53,6 +53,7 @@ final class TapController {
 
     private(set) var tapsPosted = 0
     private(set) var rightTapsPosted = 0
+    private(set) var middleTapsPosted = 0
     private(set) var dragsPosted = 0
 
     /// Fired with the press's click state on drag-down and nil on release, so the EventTap can
@@ -61,10 +62,10 @@ final class TapController {
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click listens to the Magic Mouse. Mouse type → Scroll Wheel leaves that mouse
-    /// alone and hides the switch, so tapping stops with it.
-    static func shouldRun(enabled: Bool, tapToClick: Bool, mouseType: MouseTypeSetting) -> Bool {
-        enabled && tapToClick && mouseType != .wheelMouse
+    /// Tap to click (or three-finger middle-click) listens to the Magic Mouse.
+    static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
+                          mouseType: MouseTypeSetting) -> Bool {
+        enabled && (tapToClick || threeFingerMiddleClick) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
@@ -180,6 +181,8 @@ final class TapController {
                 postClick()
             case .rightTap:
                 postRightClick()
+            case .middleTap:
+                postMiddleClick()
             case .dragBegan:
                 // Arm only. The press is posted by driveArmedDrag when the cursor moves.
                 armCursorPosition = CGEvent(source: nil)?.location
@@ -258,6 +261,21 @@ final class TapController {
         up.post(tap: .cghidEventTap)
         tapsPosted += 1
         log.debug("tap → click (state \(state)) at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
+    }
+
+    private func postMiddleClick() {
+        guard dragClickState == nil else { return }
+        guard let location = CGEvent(source: nil)?.location else { return }
+        guard
+            let down = mouseEvent(.otherMouseDown, at: location, clickState: 1, button: .center),
+            let up = mouseEvent(.otherMouseUp, at: location, clickState: 1, button: .center)
+        else { return }
+        down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticClickTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticClickTag)
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        middleTapsPosted += 1
+        log.debug("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
     }
 
     private func postRightClick() {

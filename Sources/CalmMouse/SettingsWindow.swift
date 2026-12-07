@@ -343,6 +343,7 @@ private struct GeneralPane: View {
                     Divider()
                     ForEach(lowBatteryLevels, id: \.self) { Text(L("Below %ld%%", $0)).tag($0) }
                 }
+                Toggle("Show battery in menu bar", isOn: $settings.showBatteryInMenuBar)
             }
 
             UpdatesSection(updater: updater)
@@ -808,6 +809,9 @@ private struct MagicMouseForm: View {
 
     private var tapSection: some View {
         Section("Clicking") {
+            ExplainedRow(caption: L("Tap with three fingers to middle-click.\nWorks even when Tap to click is off.")) {
+                Toggle("Three-finger middle click", isOn: $settings.threeFingerMiddleClick)
+            }
             ExplainedRow(preview: .tapToClick,
                          caption: L("A light tap clicks.\nPressing the mouse still works.")) {
                 Toggle("Tap to click", isOn: $settings.tapToClick)
