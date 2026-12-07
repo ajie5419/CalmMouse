@@ -102,6 +102,10 @@ public final class ScrollBlocker {
     // Button state (Magic Mouse buttons only).
     private var buttonsDown = Set<Int>()
     private var blockUntil: TimeInterval = 0
+    /// External gesture suppression (e.g. two-finger browser swipe): cleanly blocks Magic Mouse
+    /// scrolling and its trailing momentum while multi-finger browser gestures are in flight.
+    public var externalSuppressActive = false
+    private var externalSuppressUntil: TimeInterval = 0
 
     // Gesture bookkeeping.
     private enum Visible { case mayBegin, began }
@@ -195,7 +199,14 @@ public final class ScrollBlocker {
         "blocking=\(isBlocking(at: t))"
     }
 
+    /// Hold scrolling still until `t` (e.g. right after a two-finger browser swipe fires, so the
+    /// flick's trailing momentum never scrolls the newly switched tab).
+    public func suppressExternally(until t: TimeInterval) {
+        externalSuppressUntil = max(externalSuppressUntil, t)
+    }
+
     public func isBlocking(at t: TimeInterval) -> Bool {
+        if externalSuppressActive || t < externalSuppressUntil { return true }
         guard config.blockScrollWhileClicked else { return false }
         return !buttonsDown.isEmpty || t < blockUntil
     }

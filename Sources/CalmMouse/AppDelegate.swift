@@ -43,6 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.settings.threeFingerMiddleClick && self.tapToClick.activeTouchCount >= 3
         }
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
+        tapToClick.onTouchCountChanged = { [weak self] count in
+            self?.updateMultiFingerScrollSuppression(touchCount: count)
+        }
+        tapToClick.onBrowserGestureFired = { [weak self] in
+            self?.blocker.suppressExternally(until: MachTime.now() + 0.30)
+        }
         LiveTouchMonitor.shared.onVisualizationChanged = { [weak self] _ in
             guard let self, AXIsProcessTrusted() else { return }
             self.startTapIfWanted()
@@ -209,7 +215,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateActiveApp() {
         let app = NSWorkspace.shared.frontmostApplication
         blocker.setActiveApp(bundleID: app?.bundleIdentifier)
+        updateMultiFingerScrollSuppression(touchCount: tapToClick.activeTouchCount)
         refreshStatusIcon()
+    }
+
+    /// Suppresses Magic Mouse page scrolling while 2+ fingers are on the shell in a browser
+    /// with two-finger browser gestures enabled, so swiping to switch tabs never scrolls the page.
+    private func updateMultiFingerScrollSuppression(touchCount: Int) {
+        let gc = settings.gestureConfig
+        let wantsVerticalSwipe = gc.enabled && (gc.twoFingerSwipeUp != .none || gc.twoFingerSwipeDown != .none)
+        let appMatches = !gc.browsersOnly || BrowserApps.isBrowser(blocker.activeBundleID)
+        blocker.externalSuppressActive = settings.enabled && wantsVerticalSwipe && appMatches && touchCount >= 2
     }
 
     @objc private func statusRequested() { writeStatusFile() }

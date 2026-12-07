@@ -62,6 +62,11 @@ final class TapController {
     /// Fired with the press's click state on drag-down and nil on release, so the EventTap can
     /// rewrite hardware motion into dragged events for exactly the pressed interval.
     var onDragPressChanged: ((Int64?) -> Void)?
+    /// Fired whenever the active finger count changes, so ScrollBlocker can suppress page
+    /// scrolling during two-finger browser gestures.
+    var onTouchCountChanged: ((Int) -> Void)?
+    /// Fired right after a browser gesture triggers, so trailing scroll momentum is suppressed.
+    var onBrowserGestureFired: (() -> Void)?
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
@@ -153,7 +158,10 @@ final class TapController {
         DispatchQueue.main.async { [self] in
             framesReceived += 1
             touchesSeen += touches.count
-            activeTouchCount = touches.count
+            if activeTouchCount != touches.count {
+                activeTouchCount = touches.count
+                onTouchCountChanged?(touches.count)
+            }
             LiveTouchMonitor.shared.update(touches: touches, at: t)
 
             let cursor = CGEvent(source: nil)?.location
@@ -320,6 +328,7 @@ final class TapController {
         up.flags = flags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+        onBrowserGestureFired?()
         log.info("browser gesture → \(action.rawValue)")
     }
 

@@ -79,9 +79,9 @@ public struct GestureConfig: Equatable, Sendable {
     public var twoFingerTapMaxDuration: TimeInterval = 0.32
     public var twoFingerTapMaxMovement: Double = 0.10
     public var twoFingerDoubleTapWindow: TimeInterval = 0.50
-    public var twoFingerSwipeThreshold: Double = 0.18
-    public var twoFingerSwipeMaxDuration: TimeInterval = 0.50
-    public var cooldown: TimeInterval = 0.40
+    public var twoFingerSwipeThreshold: Double = 0.10
+    public var twoFingerSwipeMaxDuration: TimeInterval = 0.65
+    public var cooldown: TimeInterval = 0.30
 
     public var hasAnyAction: Bool {
         guard enabled else { return false }
@@ -245,8 +245,8 @@ public final class GestureRecognizer {
 
         let dx = cx - twoSwipeStartCentroid.x
         let dy = cy - twoSwipeStartCentroid.y
-        // Strict vertical dominance so macOS's native horizontal two-finger Space swipe never misfires.
-        guard abs(dy) >= config.twoFingerSwipeThreshold, abs(dy) >= abs(dx) * 1.35 else { return nil }
+        // Vertical dominance so macOS's native horizontal two-finger Space swipe never misfires.
+        guard abs(dy) >= config.twoFingerSwipeThreshold, abs(dy) >= abs(dx) * 1.15 else { return nil }
 
         twoSwipeFired = true
         cooldownUntil = t + config.cooldown
