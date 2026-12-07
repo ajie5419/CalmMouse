@@ -38,3 +38,13 @@ jobs:
         run: |
           test -x build/mosE.app/Contents/MacOS/mosE
           codesign --verify --verbose=1 build/mosE.app
+
+      - name: Zip app bundle
+        run: ditto -c -k --sequesterRsrc --keepParent build/mosE.app build/mosE.zip
+
+      - name: Upload mosE.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mosE-macOS
+          path: build/mosE.zip
+          retention-days: 30
