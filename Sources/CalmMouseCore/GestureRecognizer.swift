@@ -258,20 +258,24 @@ public final class GestureRecognizer {
         let dx0 = t0.x - o0.x, dy0 = t0.y - o0.y
         let dx1 = t1.x - o1.x, dy1 = t1.y - o1.y
 
-        // BOTH fingers must move in the same vertical direction — a resting right finger while
-        // scrolling with the left finger has one finger near-stationary and stays a normal scroll.
+        // BOTH fingers must move in parallel in the same vertical direction — a resting finger
+        // nudged slightly (~0.03) while the other finger flicks vertically (0.25) has low symmetry
+        // and must stay a normal scroll with full momentum in browsers.
         let sameVerticalDir = (dy0 > 0 && dy1 > 0) || (dy0 < 0 && dy1 < 0)
-        let minVert = min(abs(dy0), abs(dy1))
+        let absY0 = abs(dy0), absY1 = abs(dy1)
+        let minVert = min(absY0, absY1)
+        let maxVert = max(absY0, absY1)
+        let symmetric = maxVert > 0 && minVert >= maxVert * 0.45
         let avgDx = (dx0 + dx1) * 0.5
         let avgDy = (dy0 + dy1) * 0.5
         let verticallyDominant = abs(avgDy) >= abs(avgDx) * 1.15
 
-        isTwoFingerVerticalSwiping = sameVerticalDir && minVert >= 0.025 && verticallyDominant && !buttonIsDown
+        isTwoFingerVerticalSwiping = sameVerticalDir && symmetric && minVert >= 0.045 && verticallyDominant && !buttonIsDown
 
         guard !twoSwipeFired, !buttonIsDown, t >= cooldownUntil,
               (t - twoSwipeStartTime) <= config.twoFingerSwipeMaxDuration else { return nil }
 
-        guard sameVerticalDir, minVert >= 0.055,
+        guard sameVerticalDir, symmetric, minVert >= 0.055,
               abs(avgDy) >= config.twoFingerSwipeThreshold,
               verticallyDominant else { return nil }
 

@@ -75,7 +75,7 @@ final class GestureRecognizerTests: XCTestCase {
         ]
         let leftMoved = [
             TouchSample(id: 1, x: 0.35, y: 0.78, size: 0.5),  // left finger scrolled
-            TouchSample(id: 2, x: 0.70, y: 0.51, size: 0.5),  // right finger resting
+            TouchSample(id: 2, x: 0.70, y: 0.535, size: 0.5), // right finger resting, nudged ~0.035 along
         ]
         XCTAssertEqual(g.handleFrame(start, at: 1.00), [])
         XCTAssertEqual(g.handleFrame(leftMoved, at: 1.08), [])
