@@ -55,7 +55,7 @@ final class FeedbackTests: XCTestCase {
         let d = details(mice: [magicMouse, wheelMouse])
         let url = Feedback.issueURL(d)
         XCTAssertEqual(url.host, "github.com")
-        XCTAssertEqual(url.path, "/Malik1942/CalmMouse/issues/new")
+        XCTAssertEqual(url.path, "/ajie5419/CalmMouse/issues/new")
         let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         XCTAssertEqual(value("template"), "bug_report.yml")

@@ -36,5 +36,5 @@ jobs:
 
       - name: Verify bundle
         run: |
-          test -x build/CalmMouse.app/Contents/MacOS/CalmMouse
-          codesign --verify --verbose=1 build/CalmMouse.app
+          test -x build/mosE.app/Contents/MacOS/mosE
+          codesign --verify --verbose=1 build/mosE.app
