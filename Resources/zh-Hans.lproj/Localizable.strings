@@ -5,6 +5,8 @@
 /* Menu bar */
 "Grant Accessibility permission…" = "授予辅助功能权限…";
 "CalmMouse enabled" = "启用 CalmMouse";
+"mosE enabled" = "启用 mosE";
+"mosE makes Magic Mouse work better" = "mosE 让妙控鼠标更好用";
 "Don't scroll while clicking" = "点按时不滚动";
 "Keep gliding after a swipe" = "轻扫后继续滑动";
 "Scroll in straight lines" = "沿直线滚动";
@@ -13,6 +15,7 @@
 "Ignore scrolling in %@" = "在“%@”中忽略滚动";
 "Settings…" = "设置…";
 "Quit CalmMouse" = "退出 CalmMouse";
+"Quit mosE" = "退出 mosE";
 "CalmMouse needs Accessibility permission" = "CalmMouse 需要辅助功能权限";
 "CalmMouse is paused" = "CalmMouse 已暂停";
 "CalmMouse couldn't start its event tap" = "CalmMouse 无法启动事件监听";

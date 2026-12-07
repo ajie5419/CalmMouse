@@ -6,6 +6,8 @@
 /* Menu bar */
 "Grant Accessibility permission…" = "Grant Accessibility permission…";
 "CalmMouse enabled" = "CalmMouse enabled";
+"mosE enabled" = "mosE enabled";
+"mosE makes Magic Mouse work better" = "mosE makes Magic Mouse work better";
 "Don't scroll while clicking" = "Don't scroll while clicking";
 "Keep gliding after a swipe" = "Keep gliding after a swipe";
 "Scroll in straight lines" = "Scroll in straight lines";
@@ -14,6 +16,7 @@
 "Ignore scrolling in %@" = "Ignore scrolling in %@";
 "Settings…" = "Settings…";
 "Quit CalmMouse" = "Quit CalmMouse";
+"Quit mosE" = "Quit mosE";
 "CalmMouse needs Accessibility permission" = "CalmMouse needs Accessibility permission";
 "CalmMouse is paused" = "CalmMouse is paused";
 "CalmMouse couldn't start its event tap" = "CalmMouse couldn't start its event tap";

@@ -157,7 +157,7 @@ extension MouseEnvironment {
 
     func devices(for settings: Settings) -> [DeviceEntry] {
         Self.deviceList(connected: connected, typeOverride: settings.typeOverride(key:name:),
-                        rememberedMagicMouse: settings.rememberedMouseKinds.contains(.magicMouse))
+                        rememberedMagicMouse: true)
             .filter { $0.kind == .magicMouse || $0.detected == .magicMouse }
     }
 }
