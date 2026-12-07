@@ -86,25 +86,6 @@ public struct BlockerConfig: Equatable, Sendable, Codable {
     /// for the trackpad and every mouse; this lets the Magic Mouse go the other way.
     public var reverseMagicMouseScroll: Bool = false
 
-    // Wheel mice. Everything above is for the Magic Mouse; a wheel mouse answers only to
-    // these, and both start off so that supporting it changes nothing until asked.
-
-    /// Flip the wheel's direction on its own. macOS has a single "natural scrolling" switch
-    /// shared by every device, so whoever likes it on the trackpad gets it on the wheel too.
-    public var reverseWheelScroll: Bool = false
-    /// Swallow wheel ticks while the wheel itself is pressed down as a button.
-    public var blockScrollWhileWheelPressed: Bool = false
-    /// Glide between wheel notches instead of jumping (see `WheelSmoother`).
-    public var smoothWheelScroll: Bool = false
-    /// How far a notch travels when smoothing, as a multiple of the base step.
-    public var wheelScrollSpeed: Double = 3
-
-    /// The four settings above, for a wheel mouse that has no settings of its own.
-    public var wheelTemplate: WheelSettings {
-        WheelSettings(reverse: reverseWheelScroll, blockWhilePressed: blockScrollWhileWheelPressed,
-                      smooth: smoothWheelScroll, speed: wheelScrollSpeed)
-    }
-
     public init() {}
 
     public func action(for modifiers: ModifierCombo) -> ScrollAction {
@@ -117,8 +98,7 @@ extension BlockerConfig {
     private enum CodingKeys: String, CodingKey {
         case blockScrollWhileClicked, releaseGrace, deadZone, axisLock, axisLockThreshold,
              axisLockRatio, momentumEnabled, blockHorizontalScroll, disableScrollEntirely,
-             modifierActions, reverseWheelScroll, blockScrollWhileWheelPressed,
-             smoothWheelScroll, wheelScrollSpeed
+             modifierActions, reverseMagicMouseScroll
     }
 
     public init(from decoder: Decoder) throws {
@@ -135,10 +115,7 @@ extension BlockerConfig {
         s.disableScrollEntirely = try c.decodeIfPresent(Bool.self, forKey: .disableScrollEntirely) ?? s.disableScrollEntirely
         let raw = try c.decodeIfPresent([Int: ScrollAction].self, forKey: .modifierActions) ?? [:]
         s.modifierActions = Dictionary(uniqueKeysWithValues: raw.map { (ModifierCombo(rawValue: $0.key), $0.value) })
-        s.reverseWheelScroll = try c.decodeIfPresent(Bool.self, forKey: .reverseWheelScroll) ?? s.reverseWheelScroll
-        s.blockScrollWhileWheelPressed = try c.decodeIfPresent(Bool.self, forKey: .blockScrollWhileWheelPressed) ?? s.blockScrollWhileWheelPressed
-        s.smoothWheelScroll = try c.decodeIfPresent(Bool.self, forKey: .smoothWheelScroll) ?? s.smoothWheelScroll
-        s.wheelScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .wheelScrollSpeed) ?? s.wheelScrollSpeed
+        s.reverseMagicMouseScroll = try c.decodeIfPresent(Bool.self, forKey: .reverseMagicMouseScroll) ?? s.reverseMagicMouseScroll
         self = s
     }
 
@@ -155,10 +132,7 @@ extension BlockerConfig {
         try c.encode(disableScrollEntirely, forKey: .disableScrollEntirely)
         try c.encode(Dictionary(uniqueKeysWithValues: modifierActions.map { ($0.key.rawValue, $0.value) }),
                      forKey: .modifierActions)
-        try c.encode(reverseWheelScroll, forKey: .reverseWheelScroll)
-        try c.encode(blockScrollWhileWheelPressed, forKey: .blockScrollWhileWheelPressed)
-        try c.encode(smoothWheelScroll, forKey: .smoothWheelScroll)
-        try c.encode(wheelScrollSpeed, forKey: .wheelScrollSpeed)
+        try c.encode(reverseMagicMouseScroll, forKey: .reverseMagicMouseScroll)
     }
 }
 

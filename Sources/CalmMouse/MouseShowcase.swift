@@ -17,15 +17,10 @@ struct MouseShowcase<Idle: View>: View {
     @StateObject private var stage = MouseStageModel()
     @State private var pointerInside = false
     @AppStorage("magicMouseFinish") private var magicMouseFinish = MouseFinish.white.rawValue
-    @AppStorage("wheelMouseFinish") private var wheelMouseFinish = MouseFinish.white.rawValue
 
-    /// This device's colour setting: each mouse keeps its own; the controller has none.
+    /// This device's colour setting.
     private var finishRaw: Binding<String>? {
-        switch model.finishKey {
-        case "magicMouseFinish": return $magicMouseFinish
-        case "wheelMouseFinish": return $wheelMouseFinish
-        default: return nil
-        }
+        $magicMouseFinish
     }
 
     private var finish: MouseFinish { finishRaw.flatMap { MouseFinish(rawValue: $0.wrappedValue) } ?? .white }
@@ -255,44 +250,29 @@ enum MouseFinish: String, CaseIterable {
 /// The rendered devices the stage can show. Each is framed the same way in its 720 px still
 /// (the camera backs off for bigger devices), so the stage geometry is shared.
 enum DeviceModel: String, CaseIterable {
-    case magicMouse, wheelMouse, controller
+    case magicMouse
 
     init?(_ kind: DeviceKind) {
         switch kind {
         case .magicMouse: self = .magicMouse
-        case .wheelMouse: self = .wheelMouse
-        case .controller: self = .controller
         }
     }
 
     /// The Resources subfolder holding home.webp and turn-00…71.webp.
     func folder(_ finish: MouseFinish) -> String {
-        switch self {
-        case .magicMouse: return "MagicMouse/" + finish.rawValue
-        case .wheelMouse: return "Devices/wheel/" + finish.rawValue
-        case .controller: return "Devices/controller"
-        }
+        "MagicMouse/" + finish.rawValue
     }
 
-    /// Where each mouse's colour (right-click › White/Black) is kept: separately, so a white Magic
-    /// Mouse and a graphite wheel mouse both show as they are. The controller has one colour.
+    /// Where the Magic Mouse's colour (right-click › White/Black) is kept.
     var finishKey: String? {
-        switch self {
-        case .magicMouse: return "magicMouseFinish"
-        case .wheelMouse: return "wheelMouseFinish"
-        case .controller: return nil
-        }
+        "magicMouseFinish"
     }
 
     /// Stories on the lid and the presence ring: Magic Mouse only.
-    var isMagicMouse: Bool { self == .magicMouse }
+    var isMagicMouse: Bool { true }
 
     var accessibilityName: String {
-        switch self {
-        case .magicMouse: return L("Magic Mouse")
-        case .wheelMouse: return L("Scroll-wheel mouse")
-        case .controller: return L("Game controller")
-        }
+        L("Magic Mouse")
     }
 }
 

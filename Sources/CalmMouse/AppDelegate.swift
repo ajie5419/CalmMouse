@@ -12,7 +12,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = UpdateChecker()
     private let mice = MouseEnvironment.shared
     private let pointerSpeed = PointerSpeedController()
-    private let gamepad = GamepadController.shared
 
     private var statusItem: NSStatusItem!
     private var settingsWindow: SettingsWindowController?
@@ -26,9 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var batteryLines: [NSMenuItem] = []
     private let permissionItem = NSMenuItem(title: L("Grant Accessibility permission…"), action: #selector(openAccessibility), keyEquivalent: "")
     private let updateItem = NSMenuItem(title: "", action: #selector(openUpdate), keyEquivalent: "")
-    private let enabledItem = NSMenuItem(title: L("CalmMouse enabled"), action: #selector(toggleEnabled), keyEquivalent: "")
+    private let enabledItem = NSMenuItem(title: L("mosE enabled"), action: #selector(toggleEnabled), keyEquivalent: "")
     private let perAppItem = NSMenuItem(title: L("Ignore scrolling in this app"), action: #selector(togglePerApp), keyEquivalent: "")
-    private let controllerItem = NSMenuItem(title: L("Use controller as mouse"), action: #selector(toggleControllerPointer), keyEquivalent: "")
     private let starInviteItem = NSMenuItem(title: "", action: #selector(acceptStarInvite), keyEquivalent: "")
     /// How much of `tap.swallowedCount` is already in `settings.blockedScrollsTotal`.
     private var blockedScrollsSaved = 0
@@ -47,14 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mice.refresh()
         // A mouse waking up or being connected with no window open.
         pointerSpeed.onMouseAppeared = { [weak self] in self?.mice.refresh() }
-
-        // Options + Create held on the controller: the same switch as the menu's.
-        gamepad.onToggleRequested = { [weak self] in
-            guard let self else { return }
-            self.settings.controllerPointer.toggle()
-            NSSound(named: self.settings.controllerPointer ? "Tink" : "Pop")?.play()
-        }
-        gamepad.start()
 
         applySettings()
 
@@ -114,7 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         saveBlockedScrolls()
         // Hand every mouse back at its normal speed; the next launch sets it again.
         applyPointerSpeeds(enabled: false)
-        gamepad.setWanted(false)
         tap.stop()
         tapToClick.stop()
         battery.stop()
@@ -163,20 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             tapToClick.stop()
         }
-        // Moving the pointer and clicking need the same grant.
-        gamepad.setWanted(settings.enabled && settings.controllerPointer && AXIsProcessTrusted())
         refreshStatusIcon()
         writeStatusFile()
     }
 
-    /// Every mouse's chosen speed, or its normal speed while CalmMouse is paused or quitting.
+    /// Every mouse's chosen speed, or its normal speed while mosE is paused or quitting.
     private func applyPointerSpeeds(enabled: Bool) {
         let effective = { (chosen: Double?) in PointerSpeedController.effectiveSpeed(chosen: chosen, enabled: enabled) }
         pointerSpeed.mouseType = settings.mouseType
         pointerSpeed.devices = settings.index
         pointerSpeed.enabled = enabled
         pointerSpeed.magicMouseSpeed = effective(settings.chosenMagicMouseTrackingSpeed)
-        pointerSpeed.wheelMouseSpeed = effective(settings.chosenWheelTrackingSpeed)
         pointerSpeed.apply()
     }
 
@@ -189,8 +175,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyPointerSpeeds(enabled: settings.enabled)
         battery.enabled = settings.batteryWarningEnabled
         battery.threshold = settings.batteryWarningThreshold
-        gamepad.update(config: settings.controllerConfig)
-        gamepad.pauseInGames = settings.controllerPauseInGames
     }
 
     @objc private func settingsChanged() {
@@ -234,13 +218,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Only what gets switched often lives here: everything set once is in Settings.
         menu.addItem(enabledItem)
         menu.addItem(perAppItem)
-        menu.addItem(controllerItem)
         menu.addItem(.separator())
 
         let settingsItem = NSMenuItem(title: L("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(settingsItem)
         menu.addItem(NSMenuItem(title: L("Send Feedback…"), action: #selector(sendFeedback), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: L("Quit CalmMouse"), action: #selector(quit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L("Quit mosE"), action: #selector(quit), keyEquivalent: "q"))
 
         for item in menu.items where item.action != nil { item.target = self }
         statusItem.menu = menu
@@ -306,9 +289,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshStarInvite()
 
         enabledItem.state = settings.enabled ? .on : .off
-        // Only with a controller connected: everyone else never needs it.
-        controllerItem.isHidden = gamepad.controllers.isEmpty
-        controllerItem.state = settings.controllerPointer ? .on : .off
         // App rules are about Magic Mouse scrolling.
         perAppItem.isHidden = !hasMagicMouse
 
@@ -361,17 +341,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let menu = statusItem.menu else { return }
         batteryLines.forEach(menu.removeItem)
         batteryLines = mice.connected.compactMap { mouse in
-            let percent = mouse.kind == .magicMouse
-                ? BatteryMonitor.percent(of: mouse.name, in: battery.readings)
-                : MouseBattery.percent(named: mouse.name)
-            guard let percent else { return nil }
+            guard mouse.kind == .magicMouse,
+                  let percent = BatteryMonitor.percent(of: mouse.name, in: battery.readings) else { return nil }
             let line = NSMenuItem(title: "\(mouse.name) \(percent)%", action: nil, keyEquivalent: "")
-            line.isEnabled = false
-            return line
-        }
-        batteryLines += gamepad.controllers.compactMap { controller in
-            guard let percent = controller.battery else { return nil }
-            let line = NSMenuItem(title: "\(controller.name) \(percent)%", action: nil, keyEquivalent: "")
             line.isEnabled = false
             return line
         }
@@ -404,12 +376,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             releaseGraceMs: Int(blocker.config.releaseGrace * 1000),
             deadZone: blocker.config.deadZone,
             momentumEnabled: blocker.config.momentumEnabled,
-            reverseWheelScroll: blocker.config.reverseWheelScroll,
-            blockScrollWhileWheelPressed: blocker.config.blockScrollWhileWheelPressed,
-            smoothWheelScroll: blocker.config.smoothWheelScroll,
-            wheelScrollSpeed: blocker.config.wheelScrollSpeed,
-            wheelTicksSmoothed: tap.wheelTicksSmoothed,
-            smoothEventsPosted: tap.smoothEventsPosted,
             tapToClick: settings.tapToClick,
             tapToClickListening: tapToClick.isListening,
             tapsPosted: tapToClick.tapsPosted,
@@ -426,21 +392,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsWindowOpen: settingsWindow?.window?.isVisible ?? false,
             scrollBlocker: blocker.debugSnapshot(at: MachTime.now()),
             dragConversionActive: tap.syntheticDragClickState != nil,
-            otherMouseApps: ConflictMonitor.shared.conflicts.map(\.name),
-            controllers: gamepad.controllers.map(\.summary),
-            unsupportedControllers: gamepad.unsupported.map { "\($0.name) transport=\($0.transport)" },
-            controllerPointer: settings.controllerPointer,
-            controllerPointerActive: gamepad.isActive,
-            controllerEventsPosted: gamepad.eventsPosted,
-            controllerInputsReceived: gamepad.inputsReceived
+            otherMouseApps: ConflictMonitor.shared.conflicts.map(\.name)
         ))
     }
 
     // MARK: Actions
 
     @objc private func toggleEnabled() { settings.enabled.toggle() }
-
-    @objc private func toggleControllerPointer() { settings.controllerPointer.toggle() }
 
     @objc private func togglePerApp(_ sender: NSMenuItem) {
         guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
@@ -516,7 +474,6 @@ extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         battery.poll()
         mice.refresh()
-        gamepad.refreshList()
         refreshMenu()
     }
 }

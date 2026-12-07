@@ -10,14 +10,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG=${1:-release}
-APP=build/CalmMouse.app
+APP=build/mosE.app
 
 # The repo lives in an iCloud-synced folder (~/Documents) and the account's quota is full: the
 # sync daemon fighting over the build directory corrupts SwiftPM's build database ("disk I/O
 # error") and leaves stale products behind. Empirically, an in-repo scratch dir keeps failing
 # (even *.nosync) while any location outside ~/Documents builds fine — so the scratch lives in
 # Caches, which is never synced.
-SCRATCH="$HOME/Library/Caches/CalmMouse/build"
+SCRATCH="$HOME/Library/Caches/mosE/build"
 
 # Both architectures in one binary: the deployment target (macOS 13) still runs on Intel Macs,
 # and an Apple-silicon-only build simply won't open there.
@@ -30,23 +30,21 @@ BIN="$(swift build -c "$CONFIG" "${ARCHS[@]}" --scratch-path "$SCRATCH" --show-b
 echo "▶ assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/CalmMouse"
+cp "$BIN" "$APP/Contents/MacOS/mosE"
 # The linked binary records its deployment target (13.0) as the SDK it was built with, and macOS
 # draws an app from an old SDK in the old style: small switches, outlined groups, a grey window.
 # Stamp the SDK it was really built against so it gets the current system controls. This changes
 # the binary, so it has to come before signing.
 MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)
 vtool -set-build-version macos "$MIN_OS" "$(xcrun --show-sdk-version)" -replace \
-  -output "$APP/Contents/MacOS/CalmMouse.stamped" "$APP/Contents/MacOS/CalmMouse" 2>/dev/null
-mv "$APP/Contents/MacOS/CalmMouse.stamped" "$APP/Contents/MacOS/CalmMouse"
+  -output "$APP/Contents/MacOS/mosE.stamped" "$APP/Contents/MacOS/mosE" 2>/dev/null
+mv "$APP/Contents/MacOS/mosE.stamped" "$APP/Contents/MacOS/mosE"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Localizations: the app picks the .lproj matching the system language (English fallback).
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
 # The rendered Magic Mouse in Settings › Devices: a still and 72 turn frames per finish.
 cp -R Resources/MagicMouse "$APP/Contents/Resources/"
-# The rendered wheel mouse (pale grey and graphite) and controller: a still and 72 turn frames each.
-cp -R Resources/Devices "$APP/Contents/Resources/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # This folder is synced by iCloud, which can tag the bundle with Finder and sync attributes at any
@@ -74,11 +72,11 @@ fi
 
 if [[ -n "$IDENTITY" ]]; then
   echo "▶ codesign with: $IDENTITY"
-  sign_app --force --options runtime --sign "$IDENTITY" --identifier com.calmmouse.app
+  sign_app --force --options runtime --sign "$IDENTITY" --identifier com.mose.app
 else
   echo "▶ codesign ad-hoc (no signing identity found)"
   echo "  ⚠️  macOS will forget the Accessibility grant on every rebuild."
-  sign_app --force --sign - --identifier com.calmmouse.app
+  sign_app --force --sign - --identifier com.mose.app
 fi
 codesign --verify --verbose=1 "$APP" 2>&1 | tail -1
 

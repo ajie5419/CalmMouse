@@ -10,7 +10,7 @@ import Foundation
 /// lifecycle changes, so the file never sits around going stale by two-second increments.
 enum StatusReporter {
     /// Posted (distributed) by the CLI to ask the running app for a fresh snapshot.
-    static let refreshRequest = Notification.Name("com.calmmouse.app.refreshStatus")
+    static let refreshRequest = Notification.Name("com.mose.app.refreshStatus")
 
     struct Snapshot: Codable {
         var updatedAt: Date
@@ -34,12 +34,6 @@ enum StatusReporter {
         var releaseGraceMs: Int
         var deadZone: Double
         var momentumEnabled: Bool
-        var reverseWheelScroll: Bool
-        var blockScrollWhileWheelPressed: Bool
-        var smoothWheelScroll: Bool
-        var wheelScrollSpeed: Double
-        var wheelTicksSmoothed: Int
-        var smoothEventsPosted: Int
         var tapToClick: Bool
         var tapToClickListening: Bool
         var tapsPosted: Int
@@ -55,21 +49,13 @@ enum StatusReporter {
         var settingsWindowOpen: Bool
         var scrollBlocker: String
         var dragConversionActive: Bool
-        /// Other apps changing mouse input in the same areas CalmMouse is busy with.
+        /// Other apps changing mouse input in the same areas mosE is busy with.
         var otherMouseApps: [String] = []
-        /// Game controllers connected, and whether one is driving the pointer right now.
-        var controllers: [String] = []
-        /// Game controllers macOS lists but GameController can't read.
-        var unsupportedControllers: [String] = []
-        var controllerPointer = false
-        var controllerPointerActive = false
-        var controllerEventsPosted = 0
-        var controllerInputsReceived = 0
     }
 
     static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("CalmMouse", isDirectory: true)
+            .appendingPathComponent("mosE", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.appendingPathComponent("status.json")
     }

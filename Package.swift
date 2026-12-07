@@ -19,7 +19,6 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("IOKit"),
-                .linkedFramework("GameController"),
                 .linkedFramework("ServiceManagement"),
             ]
         ),

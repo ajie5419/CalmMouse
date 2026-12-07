@@ -18,7 +18,7 @@ final class TapController {
     static let syntheticClickTag: Int64 = 0x476D_546B // "GmTk"
 
     private let recognizer: TapRecognizer
-    private let log = Logger(subsystem: "com.calmmouse.app", category: "tap-to-click")
+    private let log = Logger(subsystem: "com.mose.app", category: "tap-to-click")
 
     private var devices: [Multitouch.DeviceRef] = []
     /// Owns the device refs in `devices`; releasing it invalidates them (see magicMouseDevices).

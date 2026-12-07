@@ -5,12 +5,11 @@ import CalmMouseCore
 
 /// UserDefaults-backed settings, observable by the UI.
 /// Simple flags stay individual keys so they're scriptable:
-///   defaults write com.calmmouse.app blockScrollWhileClicked -bool YES
+///   defaults write com.mose.app blockScrollWhileClicked -bool YES
 /// Structured data (per-app rules, modifier actions) is stored as JSON.
 final class Settings: ObservableObject {
     static let shared = Settings()
     static let didChange = Notification.Name("CalmMouseSettingsDidChange")
-    static let maximumWheelScrollSpeed = 12.0
 
     private let d = UserDefaults.standard
     private var loading = false
@@ -39,12 +38,7 @@ final class Settings: ObservableObject {
         static let treatUnknownContinuousAsMagicMouse = "treatUnknownContinuousAsMagicMouse"
         static let mouseType = "mouseType"
         static let rememberedMouseKinds = "rememberedMouseKinds"
-        static let reverseWheelScroll = "reverseWheelScroll"
-        static let blockScrollWhileWheelPressed = "blockScrollWhileWheelPressed"
-        static let smoothWheelScroll = "smoothWheelScroll"
-        static let wheelScrollSpeed = "wheelScrollSpeed"
         static let magicMouseTrackingSpeed = "magicMouseTrackingSpeed"
-        static let wheelTrackingSpeed = "wheelTrackingSpeed"
         static let customPresets = "customPresets"
         static let onboardingCompleted = "onboardingCompleted"
         static let accessibilityPromptShown = "accessibilityPromptShown"
@@ -53,15 +47,8 @@ final class Settings: ObservableObject {
         static let starInviteFirstShown = "starInviteFirstShown"
         static let starInviteDone = "starInviteDone"
         static let reverseMagicMouseScroll = "reverseMagicMouseScroll"
-        static let wheelDevices = "wheelDevices"
         static let deviceTypeOverrides = "deviceTypeOverrides"
         static let selectedDeviceKey = "selectedDeviceKey"
-        static let controllerPointer = "controllerPointer"
-        static let controllerPointerSpeed = "controllerPointerSpeed"
-        static let controllerScrollSpeed = "controllerScrollSpeed"
-        static let controllerTapToClick = "controllerTapToClick"
-        static let controllerPauseInGames = "controllerPauseInGames"
-        static let controllerStickClicks = "controllerStickClicks"
     }
 
     /// Whether the first-launch welcome tour has been seen (or dismissed).
@@ -140,34 +127,16 @@ final class Settings: ObservableObject {
     @Published var batteryWarningThreshold: Int { didSet { d.set(batteryWarningThreshold, forKey: Key.batteryWarningThreshold); changed() } }
     @Published var treatUnknownContinuousAsMagicMouse: Bool { didSet { d.set(treatUnknownContinuousAsMagicMouse, forKey: Key.treatUnknownContinuousAsMagicMouse); changed() } }
     @Published var mouseType: MouseTypeSetting { didSet { d.set(mouseType.rawValue, forKey: Key.mouseType); changed() } }
-    @Published var reverseWheelScroll: Bool { didSet { d.set(reverseWheelScroll, forKey: Key.reverseWheelScroll); changed() } }
-    @Published var blockScrollWhileWheelPressed: Bool { didSet { d.set(blockScrollWhileWheelPressed, forKey: Key.blockScrollWhileWheelPressed); changed() } }
-    @Published var smoothWheelScroll: Bool { didSet { d.set(smoothWheelScroll, forKey: Key.smoothWheelScroll); changed() } }
-    @Published var wheelScrollSpeed: Double { didSet { d.set(wheelScrollSpeed, forKey: Key.wheelScrollSpeed); changed() } }
     @Published var reverseMagicMouseScroll: Bool { didSet { d.set(reverseMagicMouseScroll, forKey: Key.reverseMagicMouseScroll); changed() } }
-    // A game controller as the pointer. Off until switched on: someone already playing games
-    // with a controller must not find it moving the pointer after an update.
-    @Published var controllerPointer: Bool { didSet { d.set(controllerPointer, forKey: Key.controllerPointer); changed() } }
-    @Published var controllerPointerSpeed: Double { didSet { d.set(controllerPointerSpeed, forKey: Key.controllerPointerSpeed); changed() } }
-    @Published var controllerScrollSpeed: Double { didSet { d.set(controllerScrollSpeed, forKey: Key.controllerScrollSpeed); changed() } }
-    @Published var controllerTapToClick: Bool { didSet { d.set(controllerTapToClick, forKey: Key.controllerTapToClick); changed() } }
-    @Published var controllerPauseInGames: Bool { didSet { d.set(controllerPauseInGames, forKey: Key.controllerPauseInGames); changed() } }
-    @Published var controllerStickClicks: Bool { didSet { d.set(controllerStickClicks, forKey: Key.controllerStickClicks); changed() } }
-    /// Each wheel mouse's own settings, by `DeviceInfo.settingsKey`. A mouse with no entry
-    /// uses the four wheel settings above, which is all a wheel mouse had before 1.2.
-    @Published var wheelDevices: [String: WheelDevice] { didSet { save(wheelDevices, Key.wheelDevices); changed() } }
-    /// "Treat as", by `DeviceInfo.settingsKey`. A device with no entry follows `mouseType`,
-    /// the single setting every device shared before 1.2.
+    /// "Treat as", by `DeviceInfo.settingsKey`.
     @Published var deviceTypeOverrides: [String: TypeOverride] { didSet { save(deviceTypeOverrides, Key.deviceTypeOverrides); changed() } }
     /// The device whose settings the window shows. Not a setting: nothing re-applies when it moves.
     @Published var selectedDeviceKey: String? { didSet { d.set(selectedDeviceKey, forKey: Key.selectedDeviceKey) } }
     // Tracking speed: -1...1, 0 is normal. Not registered with a default on purpose: until the
-    // slider has been moved the key is absent, and CalmMouse leaves that mouse's speed alone.
+    // slider has been moved the key is absent, and mosE leaves that mouse's speed alone.
     @Published var magicMouseTrackingSpeed: Double { didSet { d.set(magicMouseTrackingSpeed, forKey: Key.magicMouseTrackingSpeed); changed() } }
-    @Published var wheelTrackingSpeed: Double { didSet { d.set(wheelTrackingSpeed, forKey: Key.wheelTrackingSpeed); changed() } }
-    /// nil until the user has chosen a speed for that kind of mouse.
+    /// nil until the user has chosen a speed for the Magic Mouse.
     var chosenMagicMouseTrackingSpeed: Double? { d.object(forKey: Key.magicMouseTrackingSpeed) == nil ? nil : magicMouseTrackingSpeed }
-    var chosenWheelTrackingSpeed: Double? { d.object(forKey: Key.wheelTrackingSpeed) == nil ? nil : wheelTrackingSpeed }
 
     private init() {
         Settings.migrateFromGodmouseIfNeeded(d)
@@ -194,19 +163,7 @@ final class Settings: ObservableObject {
             // device identification doesn't recognise; defaults-only, no UI.
             Key.treatUnknownContinuousAsMagicMouse: false,
             Key.mouseType: MouseTypeSetting.automatic.rawValue,
-            // Wheel-mouse options start off, so supporting wheel mice changes nothing for
-            // anyone until they turn one on.
-            Key.reverseWheelScroll: false,
-            Key.blockScrollWhileWheelPressed: false,
-            Key.smoothWheelScroll: false,
-            Key.wheelScrollSpeed: 3.0,
             Key.reverseMagicMouseScroll: false,
-            Key.controllerPointer: false,
-            Key.controllerPointerSpeed: 0.0,
-            Key.controllerScrollSpeed: 0.0,
-            Key.controllerTapToClick: true,
-            Key.controllerPauseInGames: true,
-            Key.controllerStickClicks: true,
         ])
         loading = true
         enabled = d.bool(forKey: Key.enabled)
@@ -229,22 +186,10 @@ final class Settings: ObservableObject {
         batteryWarningThreshold = d.integer(forKey: Key.batteryWarningThreshold)
         treatUnknownContinuousAsMagicMouse = d.bool(forKey: Key.treatUnknownContinuousAsMagicMouse)
         mouseType = MouseTypeSetting(rawValue: d.string(forKey: Key.mouseType) ?? "") ?? .automatic
-        reverseWheelScroll = d.bool(forKey: Key.reverseWheelScroll)
-        blockScrollWhileWheelPressed = d.bool(forKey: Key.blockScrollWhileWheelPressed)
-        smoothWheelScroll = d.bool(forKey: Key.smoothWheelScroll)
-        wheelScrollSpeed = d.double(forKey: Key.wheelScrollSpeed)
         reverseMagicMouseScroll = d.bool(forKey: Key.reverseMagicMouseScroll)
-        controllerPointer = d.bool(forKey: Key.controllerPointer)
-        controllerPointerSpeed = d.double(forKey: Key.controllerPointerSpeed)
-        controllerScrollSpeed = d.double(forKey: Key.controllerScrollSpeed)
-        controllerTapToClick = d.bool(forKey: Key.controllerTapToClick)
-        controllerPauseInGames = d.bool(forKey: Key.controllerPauseInGames)
-        controllerStickClicks = d.bool(forKey: Key.controllerStickClicks)
-        wheelDevices = Settings.load([String: WheelDevice].self, Key.wheelDevices, d) ?? [:]
         deviceTypeOverrides = Settings.load([String: TypeOverride].self, Key.deviceTypeOverrides, d) ?? [:]
         selectedDeviceKey = d.string(forKey: Key.selectedDeviceKey)
         magicMouseTrackingSpeed = d.double(forKey: Key.magicMouseTrackingSpeed)
-        wheelTrackingSpeed = d.double(forKey: Key.wheelTrackingSpeed)
         modifierActions = Settings.loadModifierActions(d)
         appRules = Settings.loadAppRules(d)
         customPresets = Settings.loadCustomPresets(d)
@@ -263,57 +208,15 @@ final class Settings: ObservableObject {
         c.momentumEnabled = momentumEnabled
         c.blockHorizontalScroll = blockHorizontalScroll
         c.modifierActions = modifierActions
-        c.reverseWheelScroll = reverseWheelScroll
-        c.blockScrollWhileWheelPressed = blockScrollWhileWheelPressed
-        c.smoothWheelScroll = smoothWheelScroll
-        c.wheelScrollSpeed = min(max(wheelScrollSpeed, 1), Settings.maximumWheelScrollSpeed)
         c.reverseMagicMouseScroll = reverseMagicMouseScroll
         return RuleSet(base: c, appRules: appRules)
     }
 
     // MARK: Per device
 
-    /// A wheel mouse with no settings of its own gets these: today's global wheel settings.
-    var wheelTemplate: WheelSettings {
-        WheelSettings(reverse: reverseWheelScroll, blockWhilePressed: blockScrollWhileWheelPressed,
-                      smooth: smoothWheelScroll,
-                      speed: min(max(wheelScrollSpeed, 1), Settings.maximumWheelScrollSpeed))
-    }
-
     /// Every device's own settings, as the event tap and pointer speed look them up.
     var index: DeviceSettingsIndex {
-        DeviceSettingsIndex(wheels: wheelDevices, overrides: deviceTypeOverrides)
-    }
-
-    func wheelSettings(key: String, name: String) -> WheelSettings {
-        index.wheelDevice(key: key, name: name)?.wheel ?? wheelTemplate
-    }
-
-    /// Changes one wheel mouse's settings. Its first change starts from what it was using (a
-    /// same-named mouse's, or the template), so the settings it doesn't touch stay as they were.
-    func updateWheel(key: String, name: String, _ change: (inout WheelSettings) -> Void) {
-        var device = index.wheelDevice(key: key, name: name)
-            ?? WheelDevice(name: name, wheel: wheelTemplate, trackingSpeed: chosenWheelTrackingSpeed, updatedAt: Date())
-        change(&device.wheel)
-        device.wheel.speed = min(max(device.wheel.speed, 1), Settings.maximumWheelScrollSpeed)
-        device.name = name
-        device.updatedAt = Date()
-        wheelDevices[key] = device
-    }
-
-    /// nil: this mouse's speed was never chosen, so it is left alone.
-    func wheelTrackingSpeed(key: String, name: String) -> Double? {
-        if let device = index.wheelDevice(key: key, name: name) { return device.trackingSpeed }
-        return chosenWheelTrackingSpeed
-    }
-
-    func setWheelTrackingSpeed(_ speed: Double, key: String, name: String) {
-        var device = index.wheelDevice(key: key, name: name)
-            ?? WheelDevice(name: name, wheel: wheelTemplate, trackingSpeed: chosenWheelTrackingSpeed, updatedAt: Date())
-        device.trackingSpeed = speed
-        device.name = name
-        device.updatedAt = Date()
-        wheelDevices[key] = device
+        DeviceSettingsIndex(overrides: deviceTypeOverrides)
     }
 
     func typeOverride(key: String, name: String) -> MouseTypeSetting {
@@ -322,17 +225,6 @@ final class Settings: ObservableObject {
 
     func setTypeOverride(_ type: MouseTypeSetting, key: String, name: String) {
         deviceTypeOverrides[key] = TypeOverride(name: name, type: type, updatedAt: Date())
-    }
-
-    var controllerConfig: ControllerConfig {
-        var c = ControllerConfig()
-        c.pointerSpeed = min(max(controllerPointerSpeed, -1), 1)
-        c.scrollSpeed = min(max(controllerScrollSpeed, -1), 1)
-        c.tapToClick = controllerTapToClick
-        c.stickClicks = controllerStickClicks
-        // The system's own "Natural scrolling" (System Settings › Trackpad / Mouse).
-        c.naturalScrolling = (UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool) ?? true
-        return c
     }
 
     var tapConfig: TapConfig {
@@ -353,7 +245,7 @@ final class Settings: ObservableObject {
     /// The app used to be Godmouse (com.godmouse.app). On the first launch under the new
     /// bundle ID, adopt the old domain's settings wholesale so nothing is lost in the rename.
     private static func migrateFromGodmouseIfNeeded(_ d: UserDefaults) {
-        let newDomain = Bundle.main.bundleIdentifier ?? "com.calmmouse.app"
+        let newDomain = Bundle.main.bundleIdentifier ?? "com.mose.app"
         guard d.persistentDomain(forName: newDomain) == nil,
               let old = d.persistentDomain(forName: "com.godmouse.app"), !old.isEmpty else { return }
         d.setPersistentDomain(old, forName: newDomain)

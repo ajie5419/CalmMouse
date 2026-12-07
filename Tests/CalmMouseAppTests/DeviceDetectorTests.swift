@@ -8,23 +8,21 @@ final class DeviceDetectorTests: XCTestCase {
                        info: .init(product: name, vendorID: 0, productID: 0, transport: "Bluetooth"))
     }
 
-    func testOneOfEachInAFixedOrder() {
+    func testMagicMouseIsDetectedWithBattery() {
         let found = DeviceDetector.detected(
             mice: [mouse("MX Master 3S", .wheelMouse), mouse("Magic Mouse", .magicMouse)],
-            controllers: [ConnectedController(name: "DualSense Wireless Controller", hasTouchpad: true, battery: 80)],
             batteries: ["Magic Mouse": 64])
-        XCTAssertEqual(found.map(\.kind), [.magicMouse, .wheelMouse, .controller])
+        XCTAssertEqual(found.map(\.kind), [.magicMouse])
         XCTAssertEqual(found[0].battery, 64)
-        XCTAssertEqual(found[2].battery, 80)
     }
 
     func testSameKindTwiceShowsTheFirstAndCountsTheRest() {
         let found = DeviceDetector.detected(
-            mice: [mouse("A Mouse", .wheelMouse), mouse("B Mouse", .wheelMouse)], controllers: [], batteries: [:])
-        XCTAssertEqual(found, [DetectedDevice(kind: .wheelMouse, name: "A Mouse", battery: nil, more: 1)])
+            mice: [mouse("A Mouse", .magicMouse), mouse("B Mouse", .magicMouse)], batteries: [:])
+        XCTAssertEqual(found, [DetectedDevice(kind: .magicMouse, name: "A Mouse", battery: nil, more: 1)])
     }
 
-    func testMiceCalmMouseLeavesAloneAreNotFound() {
-        XCTAssertEqual(DeviceDetector.detected(mice: [mouse("Plain", nil)], controllers: [], batteries: [:]), [])
+    func testNonMagicMiceAreNotFound() {
+        XCTAssertEqual(DeviceDetector.detected(mice: [mouse("Plain", nil), mouse("Wheel", .wheelMouse)], batteries: [:]), [])
     }
 }

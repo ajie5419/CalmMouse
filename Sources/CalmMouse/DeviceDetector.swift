@@ -11,19 +11,17 @@ struct DetectedDevice: Equatable, Identifiable {
     var id: DeviceKind { kind }
 }
 
-/// What onboarding's detection page shows: the devices CalmMouse can do something for,
+/// What onboarding's detection page shows: connected Magic Mice,
 /// checked every second while the page is open so plugging one in shows up at once.
 final class DeviceDetector: ObservableObject {
     @Published private(set) var devices: [DetectedDevice] = []
     var kinds: Set<DeviceKind> { Set(devices.map(\.kind)) }
 
     private let mice: MouseEnvironment
-    private let gamepad: GamepadController
     private var timer: Timer?
 
-    init(mice: MouseEnvironment = .shared, gamepad: GamepadController = .shared) {
+    init(mice: MouseEnvironment = .shared) {
         self.mice = mice
-        self.gamepad = gamepad
     }
 
     func start() {
@@ -43,23 +41,13 @@ final class DeviceDetector: ObservableObject {
 
     private func scan() {
         mice.refresh()
-        gamepad.refreshList()
-        let found = Self.detected(mice: mice.connected, controllers: gamepad.controllers, batteries: mice.batteries)
+        let found = Self.detected(mice: mice.connected, batteries: mice.batteries)
         if found != devices { devices = found }
     }
 
-    static func detected(mice: [ConnectedMouse], controllers: [ConnectedController],
-                         batteries: [String: Int]) -> [DetectedDevice] {
-        func one(_ kind: DeviceKind, _ names: [String], battery: (String) -> Int?) -> DetectedDevice? {
-            guard let first = names.first else { return nil }
-            return DetectedDevice(kind: kind, name: first, battery: battery(first), more: names.count - 1)
-        }
+    static func detected(mice: [ConnectedMouse], batteries: [String: Int]) -> [DetectedDevice] {
         let magic = mice.filter { $0.kind == .magicMouse }.map(\.name)
-        let wheel = mice.filter { $0.kind == .wheelMouse }.map(\.name)
-        return [
-            one(.magicMouse, magic) { batteries[$0] },
-            one(.wheelMouse, wheel) { batteries[$0] },
-            one(.controller, controllers.map(\.name)) { name in controllers.first { $0.name == name }?.battery },
-        ].compactMap { $0 }
+        guard let first = magic.first else { return [] }
+        return [DetectedDevice(kind: .magicMouse, name: first, battery: batteries[first], more: magic.count - 1)]
     }
 }

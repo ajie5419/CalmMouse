@@ -12,7 +12,7 @@ final class BatteryMonitor {
         var deviceName: String
     }
 
-    private let log = Logger(subsystem: "com.calmmouse.app", category: "battery")
+    private let log = Logger(subsystem: "com.mose.app", category: "battery")
     private var timer: Timer?
     private var warnedAt: Int?          // the threshold we already warned about
     private var notificationsAuthorized = false

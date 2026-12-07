@@ -7,29 +7,6 @@ import CalmMouseCore
 /// stalled, which speed a mouse gets, when tap-to-click runs, and whose battery a line shows.
 final class AppBehaviourTests: XCTestCase {
 
-    // MARK: Smooth scrolling
-
-    func testGlideFramesNeverCarryModifierKeys() {
-        // A glide only starts from a tick with no ⌘, ⌃ or ⌥ (those are zoom notches and pass
-        // through), and its Shift has already become sideways travel. Any of those keys held
-        // now was pressed after the glide began and must not turn the rest of it into zoom.
-        let live: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskAlphaShift]
-        let flags = WheelSmoothDriver.glideFlags(from: live)
-        XCTAssertFalse(flags.contains(.maskCommand))
-        XCTAssertFalse(flags.contains(.maskControl))
-        XCTAssertFalse(flags.contains(.maskAlternate))
-        XCTAssertFalse(flags.contains(.maskShift))
-        XCTAssertTrue(flags.contains(.maskAlphaShift), "keys that don't change scrolling are kept")
-    }
-
-    func testFrameClockCountsAsStalledOnlyAfterALongSilence() {
-        // Frames arrive every 8–17 ms. A quarter of a second without one means the display
-        // link has stopped (its display went away), and waiting for it would leave the wheel dead.
-        XCTAssertFalse(WheelSmoothDriver.clockStalled(lastFrame: 10, now: 10.017))
-        XCTAssertFalse(WheelSmoothDriver.clockStalled(lastFrame: 10, now: 10.2))
-        XCTAssertTrue(WheelSmoothDriver.clockStalled(lastFrame: 10, now: 10.3))
-    }
-
     // MARK: Tracking speed
 
     private let magicMouse = DeviceIdentifier.DeviceInfo(product: "Magic Mouse", vendorID: 0x004C,
@@ -80,33 +57,6 @@ final class AppBehaviourTests: XCTestCase {
 
     // MARK: Finding a device's own settings
 
-    private func saved(_ name: String, speed: Double?, at seconds: TimeInterval) -> WheelDevice {
-        WheelDevice(name: name, wheel: WheelSettings(), trackingSpeed: speed,
-                    updatedAt: Date(timeIntervalSince1970: seconds))
-    }
-
-    func testItsOwnSettingsComeFirst() {
-        var index = DeviceSettingsIndex()
-        index.wheels["005D:4762:MCHOSE A7 Ultra"] = saved("MCHOSE A7 Ultra", speed: 0.5, at: 10)
-        index.wheels["5253:0011:MCHOSE A7 Ultra"] = saved("MCHOSE A7 Ultra", speed: -0.5, at: 20)
-        XCTAssertEqual(index.wheelDevice(key: "005D:4762:MCHOSE A7 Ultra", name: "MCHOSE A7 Ultra")?.trackingSpeed, 0.5)
-    }
-
-    func testANewConnectionStartsFromTheSameNamedMouseChangedLast() {
-        var index = DeviceSettingsIndex()
-        index.wheels["005D:4762:MCHOSE A7 Ultra"] = saved("MCHOSE A7 Ultra", speed: 0.5, at: 10)
-        index.wheels["AAAA:0001:MCHOSE A7 Ultra"] = saved("MCHOSE A7 Ultra", speed: 0.25, at: 30)
-        XCTAssertEqual(index.wheelDevice(key: "5253:0011:MCHOSE A7 Ultra", name: "MCHOSE A7 Ultra")?.trackingSpeed,
-                       0.25, "the one changed most recently")
-        XCTAssertNil(index.wheelDevice(key: "1234:0001:Other", name: "Other"))
-    }
-
-    func testAMouseWithNoNameInheritsNothing() {
-        var index = DeviceSettingsIndex()
-        index.wheels["046D:C077:"] = saved("", speed: 0.5, at: 10)
-        XCTAssertNil(index.wheelDevice(key: "046D:C078:", name: ""))
-    }
-
     func testTreatAsIsInheritedTheSameWay() {
         var index = DeviceSettingsIndex()
         index.overrides["005D:4762:MCHOSE A7 Ultra"] =
@@ -122,22 +72,14 @@ final class AppBehaviourTests: XCTestCase {
     private func serviceSpeed(_ info: DeviceIdentifier.DeviceInfo, devices: DeviceSettingsIndex = .init(),
                               enabled: Bool = true) -> Double? {
         PointerSpeedController.speed(forService: info, legacyType: .automatic, devices: devices,
-                                     enabled: enabled, magicMouse: 0.5, wheelTemplate: -0.5)
-    }
-
-    func testEachWheelMouseGetsItsOwnTrackingSpeed() {
-        var devices = DeviceSettingsIndex()
-        devices.wheels[otherMouse.settingsKey] = saved("MCHOSE A7 Ultra", speed: 0.75, at: 1)
-        XCTAssertEqual(serviceSpeed(otherMouse, devices: devices), 0.75)
-        XCTAssertEqual(serviceSpeed(officeMouse, devices: devices), -0.5, "no speed of its own: the template")
-        XCTAssertEqual(serviceSpeed(otherMouse, devices: devices, enabled: false), 0, "paused: back to normal")
+                                     enabled: enabled, magicMouse: 0.5)
     }
 
     func testTreatAsChangesOnlyThatMouse() {
         var devices = DeviceSettingsIndex()
         devices.overrides[officeMouse.settingsKey] = TypeOverride(name: "Office Mouse", type: .magicMouse, updatedAt: Date())
         XCTAssertEqual(serviceSpeed(officeMouse, devices: devices), 0.5, "now a Magic Mouse")
-        XCTAssertEqual(serviceSpeed(otherMouse, devices: devices), -0.5)
+        XCTAssertNil(serviceSpeed(otherMouse, devices: devices))
     }
 
     func testPausedCalmMouseRestoresNormalSpeedOnlyWhereItChangedIt() {
@@ -215,17 +157,15 @@ final class AppBehaviourTests: XCTestCase {
 
     // MARK: Other mouse utilities
 
-    func testCalmMouseIsBusyOnlyWhereItHasSomethingOn() {
-        func areas(enabled: Bool = true, magic: Bool = false, wheels: [WheelSettings] = [],
+    func testMosEIsBusyOnlyWhereItHasSomethingOn() {
+        func areas(enabled: Bool = true, magic: Bool = false,
                    speed: Bool = false) -> Set<MouseUtilityArea> {
-            ConflictMonitor.activeAreas(enabled: enabled, hasMagicMouse: magic, wheels: wheels,
+            ConflictMonitor.activeAreas(enabled: enabled, hasMagicMouse: magic,
                                         trackingSpeedChosen: speed)
         }
         XCTAssertEqual(areas(magic: true), [.magicMouseScrolling])
-        XCTAssertEqual(areas(wheels: [WheelSettings()]), [], "a wheel mouse with everything off")
-        XCTAssertEqual(areas(wheels: [WheelSettings(), WheelSettings(smooth: true)]), [.wheelScrolling])
         XCTAssertEqual(areas(speed: true), [.pointerSpeed])
-        XCTAssertEqual(areas(enabled: false, magic: true, wheels: [WheelSettings(reverse: true)], speed: true), [],
+        XCTAssertEqual(areas(enabled: false, magic: true, speed: true), [],
                        "paused: nothing to clash with")
     }
 

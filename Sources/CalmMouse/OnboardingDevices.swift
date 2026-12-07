@@ -9,11 +9,9 @@ struct DeviceArt: View {
     let side: CGFloat
 
     @AppStorage("magicMouseFinish") private var magicMouseFinish = MouseFinish.white.rawValue
-    @AppStorage("wheelMouseFinish") private var wheelMouseFinish = MouseFinish.white.rawValue
 
     private var finish: MouseFinish {
-        let raw = model.finishKey == "wheelMouseFinish" ? wheelMouseFinish : magicMouseFinish
-        return MouseFinish(rawValue: raw) ?? .white
+        MouseFinish(rawValue: magicMouseFinish) ?? .white
     }
 
     var body: some View {
@@ -28,38 +26,27 @@ struct DeviceArt: View {
     }
 }
 
-// MARK: - The devices CalmMouse supports
+// MARK: - The device mosE supports
 
 struct SupportedDevicesStep: View {
     @State private var shown = false
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
-    private var items: [(DeviceModel, String)] {
-        [(.magicMouse, L("Clicks no longer make the page jump")),
-         (.wheelMouse, L("Flip the direction, scroll smoothly")),
-         (.controller, L("The PS5 touchpad, or any controller's sticks"))]
-    }
-
     var body: some View {
         VStack(spacing: 22) {
-            Text(L("CalmMouse makes these work better"))
+            Text(L("mosE makes Magic Mouse work better"))
                 .font(.title).fontWeight(.semibold)
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(items, id: \.0) { item in
-                    VStack(spacing: 6) {
-                        DeviceArt(model: item.0, side: 190)
-                        Text(item.0.accessibilityName).font(.headline)
-                        Text(item.1)
-                            .font(.callout).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(width: 190)
-                    // Malik (2026-11-18): the tour's entrances fade, nothing flies in.
-                    .opacity(shown || reduceMotion ? 1 : 0)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: shown)
-                }
+            VStack(spacing: 6) {
+                DeviceArt(model: .magicMouse, side: 220)
+                Text(DeviceModel.magicMouse.accessibilityName).font(.headline)
+                Text(L("Clicks no longer make the page jump"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(width: 240)
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: shown)
             Text(L("Trackpads aren't affected."))
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -158,100 +145,5 @@ struct DetectStep: View {
             .font(.callout)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - Scroll-wheel mouse
-
-struct WheelStep: View {
-    @ObservedObject var settings: Settings
-
-    var body: some View {
-        VStack(spacing: 16) {
-            DeviceArt(model: .wheelMouse, side: 150)
-            Text(L("Set up your scroll-wheel mouse")).font(.title).fontWeight(.semibold)
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    // The same words as Settings › Devices, so the app says it one way.
-                    OnboardingSwitch(title: L("Reverse direction"),
-                                     caption: L("Flips only the wheel's direction.\nOther devices stay as they are."),
-                                     isOn: $settings.reverseWheelScroll)
-                    Divider()
-                    OnboardingSwitch(title: L("Smooth scrolling"),
-                                     caption: L("The page glides instead of jumping.\nZooming stays one step per notch."),
-                                     isOn: $settings.smoothWheelScroll)
-                }
-                .padding(6)
-            }
-            .frame(maxWidth: 420)
-            Text(L("Each mouse can be set up on its own in Settings → Devices."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-// MARK: - Game controller
-
-struct ControllerStep: View {
-    @ObservedObject var settings: Settings
-    let hasTouchpad: Bool
-
-    var body: some View {
-        VStack(spacing: 12) {
-            DeviceArt(model: .controller, side: 130)
-            Text(L("Use your Mac with a controller")).font(.title).fontWeight(.semibold)
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    OnboardingSwitch(title: L("Use controller as mouse"), caption: nil,
-                                     isOn: $settings.controllerPointer)
-                    Divider()
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-                        if hasTouchpad { row(L("Touchpad"), L("Move and tap to click")) }
-                        row(L("Left stick"), L("Move the pointer"))
-                        row(L("Right stick"), L("Scroll"))
-                        row(L("Bottom button or press the left stick"), L("Click"))
-                        row(L("Right button or press the right stick"), L("Right-click"))
-                    }
-                    .font(.callout)
-                }
-                .padding(6)
-            }
-            .frame(maxWidth: 460)
-            Text(L("Holding Options and Create for half a second turns it on or off too (Xbox: ≡ and ⧉). It steps aside while a game is in front."))
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 460)
-        }
-    }
-
-    private func row(_ input: String, _ action: String) -> some View {
-        GridRow {
-            Text(input).foregroundStyle(.secondary)
-            Text(action)
-        }
-    }
-}
-
-/// A setting as Settings shows it: the name (and what it does, small) on the left, a switch on the right.
-private struct OnboardingSwitch: View {
-    let title: String
-    let caption: String?
-    @Binding var isOn: Bool
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let caption {
-                    Text(caption)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-            Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-        }
     }
 }

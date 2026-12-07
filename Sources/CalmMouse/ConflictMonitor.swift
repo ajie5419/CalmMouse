@@ -26,16 +26,13 @@ final class ConflictMonitor: ObservableObject {
         refresh()
     }
 
-    /// Call after settings change or mice come and go: what CalmMouse is busy with may change.
+    /// Call after settings change or mice come and go: what mosE is busy with may change.
     func refresh() {
         guard let settings, let mice else { return }
         let devices = mice.devices(for: settings)
-        let wheels = devices.filter { $0.kind == .wheelMouse }
         let hasMagicMouse = devices.contains { $0.kind == .magicMouse }
-        let speedChosen = (hasMagicMouse && settings.chosenMagicMouseTrackingSpeed != nil)
-            || wheels.contains { settings.wheelTrackingSpeed(key: $0.key, name: $0.name) != nil }
+        let speedChosen = hasMagicMouse && settings.chosenMagicMouseTrackingSpeed != nil
         let areas = Self.activeAreas(enabled: settings.enabled, hasMagicMouse: hasMagicMouse,
-                                     wheels: wheels.map { settings.wheelSettings(key: $0.key, name: $0.name) },
                                      trackingSpeedChosen: speedChosen)
         let running = NSWorkspace.shared.runningApplications.map {
             MouseUtilityConflicts.RunningApp(bundleID: $0.bundleIdentifier, name: $0.localizedName)
@@ -44,14 +41,13 @@ final class ConflictMonitor: ObservableObject {
         if found != conflicts { conflicts = found }
     }
 
-    /// What CalmMouse is changing right now. A Magic Mouse is always being looked after; a
-    /// wheel mouse only once one of its options is on; pointer speed once one was chosen.
-    static func activeAreas(enabled: Bool, hasMagicMouse: Bool, wheels: [WheelSettings],
+    /// What mosE is changing right now. A Magic Mouse is always being looked after;
+    /// pointer speed once one was chosen.
+    static func activeAreas(enabled: Bool, hasMagicMouse: Bool,
                             trackingSpeedChosen: Bool) -> Set<MouseUtilityArea> {
         guard enabled else { return [] }
         var areas: Set<MouseUtilityArea> = []
         if hasMagicMouse { areas.insert(.magicMouseScrolling) }
-        if wheels.contains(where: { $0.smooth || $0.reverse || $0.blockWhilePressed }) { areas.insert(.wheelScrolling) }
         if trackingSpeedChosen { areas.insert(.pointerSpeed) }
         return areas
     }

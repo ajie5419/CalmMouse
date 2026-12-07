@@ -44,7 +44,6 @@ private struct OnboardingView: View {
     var finish: () -> Void = {}
 
     @StateObject private var detector = DeviceDetector()
-    @ObservedObject private var gamepad = GamepadController.shared
     /// The steps for what is connected, fixed when the person leaves the detection page.
     @State private var route = OnboardingRoute.steps(for: [])
     @State private var index = 0
@@ -61,9 +60,6 @@ private struct OnboardingView: View {
                 case .permission: PermissionStep()
                 case .preset:     PresetStep(settings: settings)
                 case .tryIt:      TryItStep(settings: settings, blockedCount: blockedCount)
-                case .wheel:      WheelStep(settings: settings)
-                case .controller: ControllerStep(settings: settings,
-                                                 hasTouchpad: gamepad.controllers.contains(where: \.hasTouchpad))
                 case .done:       DoneStep(hasMagicMouse: route.contains(.preset))
                 }
             }

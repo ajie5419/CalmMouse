@@ -37,8 +37,8 @@ final class UpdateChecker: ObservableObject {
     /// Fires whenever an update appears or goes away, so the menu bar can refresh.
     var onAvailabilityChanged: (() -> Void)?
 
-    static let feedURL = URL(string: "https://api.github.com/repos/Malik1942/CalmMouse/releases/latest")!
-    static let fallbackPageURL = URL(string: "https://calmmouse.malikzhang.com/#download")!
+    static let feedURL = URL(string: "https://api.github.com/repos/ajie5419/CalmMouse/releases/latest")!
+    static let fallbackPageURL = URL(string: "https://github.com/ajie5419/CalmMouse/releases/latest")!
     static var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
     }
@@ -48,7 +48,7 @@ final class UpdateChecker: ObservableObject {
         return nil
     }
 
-    private let log = Logger(subsystem: "com.calmmouse.app", category: "updates")
+    private let log = Logger(subsystem: "com.mose.app", category: "updates")
     private var timer: Timer?
     private var progressObservation: NSKeyValueObservation?
 
@@ -196,7 +196,7 @@ final class UpdateChecker: ObservableObject {
                     "-R=anchor apple generic and certificate leaf[subject.OU] = MVAUZXPK9M",
                     newApp.path)
             let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))
-            guard info?["CFBundleIdentifier"] as? String == "com.calmmouse.app" else {
+            guard info?["CFBundleIdentifier"] as? String == "com.mose.app" else {
                 throw InstallError(message: L("The downloaded app isn't CalmMouse."))
             }
 

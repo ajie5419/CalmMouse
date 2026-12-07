@@ -8,9 +8,9 @@ import CalmMouseCore
 /// Mouse's name is whatever its owner called it in Bluetooth settings, usually their own name.
 /// The hardware ID is what a fix needs anyway (it is how a USB-C Magic Mouse gets recognised).
 enum Feedback {
-    static let newIssue = "https://github.com/Malik1942/CalmMouse/issues/new"
+    static let newIssue = "https://github.com/ajie5419/CalmMouse/issues/new"
     /// Where the Star button is.
-    static let repository = URL(string: "https://github.com/Malik1942/CalmMouse")!
+    static let repository = URL(string: "https://github.com/ajie5419/CalmMouse")!
 
     struct Details {
         var version: String

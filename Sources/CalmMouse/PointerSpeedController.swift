@@ -33,8 +33,6 @@ final class PointerSpeedController {
 
     /// nil for a mouse kind whose speed has never been chosen: it is left completely alone.
     var magicMouseSpeed: Double?
-    /// For a wheel mouse with no speed of its own.
-    var wheelMouseSpeed: Double?
     var mouseType: MouseTypeSetting = .automatic
     /// Each device's own speed and Treat as.
     var devices = DeviceSettingsIndex()
@@ -101,25 +99,21 @@ final class PointerSpeedController {
         }
     }
 
-    /// The speed for one connected mouse, with its own "Treat as" and, for a wheel mouse, its
-    /// own speed when it has one.
+    /// The speed for one connected Magic Mouse, with its own "Treat as" override.
     static func speed(forService info: DeviceIdentifier.DeviceInfo, legacyType: MouseTypeSetting,
-                      devices: DeviceSettingsIndex, enabled: Bool, magicMouse: Double?,
-                      wheelTemplate: Double?) -> Double? {
+                      devices: DeviceSettingsIndex, enabled: Bool, magicMouse: Double?) -> Double? {
         let key = info.settingsKey
-        let own = devices.wheelDevice(key: key, name: info.product)
-        let wheelSpeed = own.map { effectiveSpeed(chosen: $0.trackingSpeed, enabled: enabled) } ?? wheelTemplate
         return speed(for: info, mouseType: devices.typeOverride(key: key, name: info.product) ?? legacyType,
-                     magicMouse: magicMouse, wheelMouse: wheelSpeed)
+                     magicMouse: magicMouse, wheelMouse: nil)
     }
 
-    /// While CalmMouse is paused, a mouse whose speed was changed moves at its normal speed.
+    /// While mosE is paused, a mouse whose speed was changed moves at its normal speed.
     /// One whose speed was never chosen is still never written.
     static func effectiveSpeed(chosen: Double?, enabled: Bool) -> Double? {
         enabled ? chosen : chosen.map { _ in 0 }
     }
 
-    /// Writes the chosen speed to every connected mouse.
+    /// Writes the chosen speed to every connected Magic Mouse.
     func apply() {
         guard let api, let client,
               let services = api.copyServices(client)?.takeRetainedValue() as? [AnyObject] else { return }
@@ -140,8 +134,7 @@ final class PointerSpeedController {
                 usages: DeviceIdentifier.usages(fromPairs: property("DeviceUsagePairs")))
             guard !info.isTrackpad,
                   let speed = Self.speed(forService: info, legacyType: mouseType, devices: devices,
-                                         enabled: enabled, magicMouse: magicMouseSpeed,
-                                         wheelTemplate: wheelMouseSpeed) else { continue }
+                                         enabled: enabled, magicMouse: magicMouseSpeed) else { continue }
             let resolution = TrackingSpeed.resolution(forSpeed: speed)
             let accepted = api.setProperty(service, Self.resolutionKey, resolution as CFNumber)
             writes.append("\(info.product): \(resolution >> 16) DPI \(accepted ? "accepted" : "refused")")

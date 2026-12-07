@@ -55,10 +55,9 @@ final class MagicMouseReverseTests: XCTestCase {
         XCTAssertFalse(r.invert, "inverted twice is the normal direction")
     }
 
-    func testWheelMiceAndTrackpadsAreLeftAlone() {
+    func testOtherMiceAndTrackpadsAreLeftAlone() {
         let b = reversing()
-        let tick = ScrollEvent(timestamp: 0, fromMagicMouse: false, isContinuous: false,
-                               deltaY: -10, fromWheelMouse: true)
+        let tick = ScrollEvent(timestamp: 0, fromMagicMouse: false, isContinuous: false, deltaY: -10)
         XCTAssertEqual(b.handleScroll(tick), .pass)
         let trackpad = ScrollEvent(timestamp: 0, fromMagicMouse: false, isContinuous: true,
                                    phase: .began, deltaY: 3)

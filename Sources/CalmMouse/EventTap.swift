@@ -12,7 +12,7 @@ final class EventTap {
     private var runLoopSource: CFRunLoopSource?
     private var movedTap: CFMachPort?
     private var movedRunLoopSource: CFRunLoopSource?
-    private let log = Logger(subsystem: "com.calmmouse.app", category: "tap")
+    private let log = Logger(subsystem: "com.mose.app", category: "tap")
 
     var treatUnknownContinuousAsMagicMouse = false
     /// Settings → General → Mouse type.
@@ -55,10 +55,6 @@ final class EventTap {
     /// here (rather than in `otherDevicesSeen`) means the registry lookup failed, not the match.
     private(set) var unidentifiedScrolls = 0
     private(set) var swallowedCount = 0
-    /// Wheel ticks replaced by a glide. Not counted as swallowed: nothing was blocked.
-    private(set) var wheelTicksSmoothed = 0
-    private let smoothDriver = WheelSmoothDriver()
-    var smoothEventsPosted: Int { smoothDriver.eventsPosted }
 
     /// Devices that sent events but are left alone (trackpads, mostly). If the mouse you are
     /// holding shows up here, identification is what's wrong.
@@ -145,7 +141,6 @@ final class EventTap {
 
     func stop() {
         guard let port = tap else { return }
-        smoothDriver.cancel()
         CGEvent.tapEnable(tap: port, enable: false)
         if let source = runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
@@ -265,25 +260,15 @@ final class EventTap {
             blocker.magicMouseButton(button, isDown: isDown, at: MachTime.now())
             return
         }
-        guard let kind else { return }
+        guard kind == .magicMouse else { return }
         let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
-        switch kind {
-        case .magicMouse:
-            blocker.magicMouseButton(button, isDown: isDown, at: seconds(event))
-            onMagicButton?(isDown, seconds(event))
-        case .wheelMouse:
-            // Never fed to tap-to-click: that listens to the Magic Mouse's surface only.
-            blocker.wheelMouseButton(button, isDown: isDown, at: seconds(event))
-            // Pressing the wheel means "hold still": a glide still in flight stops with it.
-            if isDown, button == ScrollBlocker.wheelButton, blocker.config.blockScrollWhileWheelPressed {
-                smoothDriver.cancel()
-            }
-        }
+        blocker.magicMouseButton(button, isDown: isDown, at: seconds(event))
+        onMagicButton?(isDown, seconds(event))
     }
 
     private func handleScroll(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
-        let (kind, info) = classify(event, .scroll(isContinuous: isContinuous))
+        let (kind, _) = classify(event, .scroll(isContinuous: isContinuous))
         let magic = kind == .magicMouse
         let t = seconds(event)
 
@@ -301,11 +286,8 @@ final class EventTap {
             momentum: Self.momentum(event.getIntegerValueField(.scrollWheelEventMomentumPhase)),
             deltaX: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
             deltaY: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1),
-            modifiers: Self.combo(from: event.flags),
-            fromWheelMouse: kind == .wheelMouse,
-            wheel: kind == .wheelMouse ? info.flatMap { devices.wheelDevice(key: $0.settingsKey, name: $0.product)?.wheel } : nil
+            modifiers: Self.combo(from: event.flags)
         )
-        if ScrollBlocker.interruptsGlide(e) { smoothDriver.cancel() }
         let decision = blocker.handleScroll(e)
         if magic {
             // Feed tap-to-click regardless of the decision: physically, the finger IS moving,
@@ -318,10 +300,6 @@ final class EventTap {
             return Unmanaged.passUnretained(event)
         case .drop:
             swallowedCount += 1
-            return nil
-        case .smooth(let dx, let dy):
-            wheelTicksSmoothed += 1
-            smoothDriver.add(dx: dx, dy: dy)
             return nil
         case .rewrite(let r):
             apply(r, to: event)
