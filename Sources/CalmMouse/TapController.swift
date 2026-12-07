@@ -29,6 +29,8 @@ final class TapController {
     // Observability: exposed in the status file so a dead pipeline is diagnosable from outside.
     private(set) var framesReceived = 0
     private(set) var touchesSeen = 0
+    /// Number of fingers currently touching the Magic Mouse surface.
+    private(set) var activeTouchCount = 0
 
     // Double-click bookkeeping: macOS doesn't aggregate synthetic clicks for us.
     private var lastTapAt: TimeInterval = -.infinity
@@ -145,6 +147,7 @@ final class TapController {
         DispatchQueue.main.async { [self] in
             framesReceived += 1
             touchesSeen += touches.count
+            activeTouchCount = touches.count
 
             let cursor = CGEvent(source: nil)?.location
             let cursorMoving: Bool
@@ -272,10 +275,12 @@ final class TapController {
         else { return }
         down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticClickTag)
         up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticClickTag)
+        down.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+        up.setIntegerValueField(.mouseEventButtonNumber, value: 2)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         middleTapsPosted += 1
-        log.debug("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
+        log.info("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
     }
 
     private func postRightClick() {

@@ -39,6 +39,9 @@ enum StatusReporter {
         var tapsPosted: Int
         var tapRightClick: Bool
         var rightTapsPosted: Int
+        var threeFingerMiddleClick: Bool = false
+        var middleTapsPosted: Int = 0
+        var activeTouchCount: Int = 0
         var tapAndDrag: Bool
         var dragsPosted: Int
         var tapFramesReceived: Int

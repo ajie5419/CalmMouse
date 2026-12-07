@@ -100,11 +100,11 @@ public struct TapConfig: Equatable, Sendable {
     /// Three-finger tap to middle-click. Works even when single-finger tap-to-click is off.
     public var threeFingerMiddleClick: Bool = false
     /// Maximum duration for a three-finger tap to count as a middle-click.
-    public var threeFingerMaxDuration: TimeInterval = 0.35
+    public var threeFingerMaxDuration: TimeInterval = 0.45
     /// Maximum surface travel per finger during a three-finger tap.
-    public var threeFingerMaxMovement: Double = 0.08
+    public var threeFingerMaxMovement: Double = 0.12
     /// Maximum age of an existing touch to join a fresh three-finger tap.
-    public var threeFingerLandingWindow: TimeInterval = 0.25
+    public var threeFingerLandingWindow: TimeInterval = 0.35
     /// The two fingers must land within this of each other — deliberate placement lands as a
     /// pair; incidental grip contacts accumulate one by one.
     public var twoFingerPairWindow: TimeInterval = 0.15
@@ -462,7 +462,6 @@ public final class TapRecognizer {
 
         if !threeFingerActive {
             guard touches.count == 3, !buttonIsDown, dragIDs.isEmpty,
-                  t - lastScroll >= config.scrollCooldown,
                   t - lastButtonUp >= config.buttonCooldown else { return nil }
             var earliestStart = t
             for touch in touches {
@@ -480,11 +479,11 @@ public final class TapRecognizer {
             return nil
         }
 
-        if touches.isEmpty {
+        let remainingOriginTouches = touches.filter { threeFingerOrigins[$0.id] != nil }
+        if remainingOriginTouches.isEmpty {
             let valid = !threeFingerInvalidated
                 && !buttonIsDown
                 && (t - threeFingerStartTime) <= config.threeFingerMaxDuration
-                && (t - lastScroll) >= config.scrollCooldown
                 && (t - lastButtonUp) >= config.buttonCooldown
             threeFingerActive = false
             threeFingerOrigins.removeAll()

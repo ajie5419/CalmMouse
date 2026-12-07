@@ -48,15 +48,15 @@ final class ThreeFingerMiddleClickTests: XCTestCase {
     func testThreeFingerHoldTooLongIsRejected() {
         let r = recognizer()
         XCTAssertEqual(r.handleFrame(threeFingers(), at: 1.00), [])
-        XCTAssertEqual(r.handleFrame(threeFingers(), at: 1.45), [])
-        XCTAssertEqual(r.handleFrame([], at: 1.50), [])
+        XCTAssertEqual(r.handleFrame(threeFingers(), at: 1.50), [])
+        XCTAssertEqual(r.handleFrame([], at: 1.55), [])
         XCTAssertEqual(r.middleTapCount, 0)
     }
 
     func testThreeFingerSwipeIsRejected() {
         let r = recognizer()
         XCTAssertEqual(r.handleFrame(threeFingers(), at: 1.00), [])
-        XCTAssertEqual(r.handleFrame(threeFingers(dx: 0.15), at: 1.05), [])
+        XCTAssertEqual(r.handleFrame(threeFingers(dx: 0.20), at: 1.05), [])
         XCTAssertEqual(r.handleFrame([], at: 1.10), [])
         XCTAssertEqual(r.middleTapCount, 0)
     }

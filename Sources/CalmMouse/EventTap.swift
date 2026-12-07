@@ -29,6 +29,10 @@ final class EventTap {
     /// Tap-to-click context feeds. Called on the tap's run loop (main) for Magic Mouse events.
     var onMagicButton: ((_ isDown: Bool, _ t: TimeInterval) -> Void)?
     var onMagicScroll: ((_ deltaMagnitude: Double, _ t: TimeInterval) -> Void)?
+    /// Returns true when a physical Magic Mouse left-click should be converted to a middle-click
+    /// (three fingers resting on the Magic Mouse surface).
+    var shouldConvertClickToMiddle: (() -> Bool)?
+    private var middleClickConverted = false
 
     /// Non-nil while a synthetic drag holds the button down (value = that press's click state).
     /// macOS turns hardware motion into `leftMouseDragged` only for *physically* held buttons, so
@@ -261,7 +265,20 @@ final class EventTap {
             return
         }
         guard kind == .magicMouse else { return }
-        let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
+        var button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
+        if isDown, event.type == .leftMouseDown, shouldConvertClickToMiddle?() == true {
+            middleClickConverted = true
+            event.type = .otherMouseDown
+            event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            button = 2
+            log.info("three-finger physical click → middle click down")
+        } else if !isDown, event.type == .leftMouseUp, middleClickConverted {
+            middleClickConverted = false
+            event.type = .otherMouseUp
+            event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            button = 2
+            log.info("three-finger physical click → middle click up")
+        }
         blocker.magicMouseButton(button, isDown: isDown, at: seconds(event))
         onMagicButton?(isDown, seconds(event))
     }

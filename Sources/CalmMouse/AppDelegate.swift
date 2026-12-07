@@ -38,6 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Tap-to-click context: physical Magic Mouse buttons and real scrolling both veto taps.
         tap.onMagicButton = { [weak self] isDown, t in self?.tapToClick.physicalButton(isDown: isDown, at: t) }
         tap.onMagicScroll = { [weak self] magnitude, t in self?.tapToClick.scrollActivity(deltaMagnitude: magnitude, at: t) }
+        tap.shouldConvertClickToMiddle = { [weak self] in
+            guard let self else { return false }
+            return self.settings.threeFingerMiddleClick && self.tapToClick.activeTouchCount >= 3
+        }
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
         // A device just sent its first event: a mouse was connected or woke up. Look again,
         // but not inside the tap callback, which the WindowServer is waiting on.
@@ -398,6 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tapsPosted: tapToClick.tapsPosted,
             tapRightClick: settings.tapRightClick,
             rightTapsPosted: tapToClick.rightTapsPosted,
+            threeFingerMiddleClick: settings.threeFingerMiddleClick,
+            middleTapsPosted: tapToClick.middleTapsPosted,
+            activeTouchCount: tapToClick.activeTouchCount,
             tapAndDrag: settings.tapAndDrag,
             dragsPosted: tapToClick.dragsPosted,
             tapFramesReceived: tapToClick.framesReceived,
