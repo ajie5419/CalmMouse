@@ -41,10 +41,7 @@ final class ScrollCurveAndMomentumTests: XCTestCase {
         c.momentumEnabled = true
         c.momentumDecay = 0.35
         let b = ScrollBlocker(config: c)
-        guard case .rewrite(let start) = b.handleScroll(swipe(1.0, phase: .none, momentum: .began, dy: 20)) else {
-            return XCTFail("expected began rewrite")
-        }
-        XCTAssertEqual(start.scale, 1.0, accuracy: 0.01)
+        XCTAssertEqual(b.handleScroll(swipe(1.0, phase: .none, momentum: .began, dy: 20)), .pass)
 
         guard case .rewrite(let mid) = b.handleScroll(swipe(1.2, phase: .none, momentum: .continued, dy: 15)) else {
             return XCTFail("expected attenuated continued rewrite")
