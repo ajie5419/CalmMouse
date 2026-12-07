@@ -65,7 +65,7 @@ export const APP_ZH = {
   "Don't scroll while clicking": "点按时不滚动",
   "Don't scroll while pressed": "按下时不滚动",
   "Double Tap Drag": "轻点两下拖移",
-  "Double-tap with two fingers.\nTurn off macOS Mission Control double-tap\nin System Settings → Mouse.": "双指快速轻点两下。\n建议在「系统设置 → 鼠标」关闭原生的\n双指轻点调度中心。",
+  "Double-tap with two fingers.\nTurn off Mission Control in Mouse settings.": "双指轻点两下。\n建议在鼠标设置中关闭调度中心。",
   "Download failed.": "下载失败。",
   "Download from the website instead ›": "改从网站下载 ›",
   "Downloading…": "正在下载…",

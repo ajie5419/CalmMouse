@@ -28,7 +28,7 @@
 "Web browsers only" = "僅在瀏覽器中生效";
 "Only fires in web browsers so other\napps never close by accident." = "僅在瀏覽器前景時觸發，避免在\n其他 App 中誤關視窗。";
 "Two-finger double-tap" = "雙指輕點兩下";
-"Double-tap with two fingers.\nTurn off macOS Mission Control double-tap\nin System Settings → Mouse." = "雙指快速輕點兩下。\n建議在「系統設定 → 滑鼠」關閉原生的\n雙指輕點指揮中心。";
+"Double-tap with two fingers.\nTurn off Mission Control in Mouse settings." = "雙指輕點兩下。\n建議在滑鼠設定中關閉指揮中心。";
 "Three-finger swipe left" = "三指左滑";
 "Swipe left with three fingers." = "三指同時向左輕掃。";
 "Three-finger swipe right" = "三指右滑";

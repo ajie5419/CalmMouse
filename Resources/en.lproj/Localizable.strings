@@ -29,7 +29,7 @@
 "Web browsers only" = "Web browsers only";
 "Only fires in web browsers so other\napps never close by accident." = "Only fires in web browsers so other\napps never close by accident.";
 "Two-finger double-tap" = "Two-finger double-tap";
-"Double-tap with two fingers.\nTurn off macOS Mission Control double-tap\nin System Settings → Mouse." = "Double-tap with two fingers.\nTurn off macOS Mission Control double-tap\nin System Settings → Mouse.";
+"Double-tap with two fingers.\nTurn off Mission Control in Mouse settings." = "Double-tap with two fingers.\nTurn off Mission Control in Mouse settings.";
 "Three-finger swipe left" = "Three-finger swipe left";
 "Swipe left with three fingers." = "Swipe left with three fingers.";
 "Three-finger swipe right" = "Three-finger swipe right";

@@ -881,7 +881,7 @@ private struct MagicMouseForm: View {
                 ExplainedRow(caption: L("Only fires in web browsers so other\napps never close by accident.")) {
                     Toggle("Web browsers only", isOn: $settings.browserGesturesBrowsersOnly)
                 }
-                ExplainedRow(caption: L("Double-tap with two fingers.\nTurn off macOS Mission Control double-tap\nin System Settings → Mouse.")) {
+                ExplainedRow(caption: L("Double-tap with two fingers.\nTurn off Mission Control in Mouse settings.")) {
                     gesturePicker("Two-finger double-tap", selection: $settings.twoFingerDoubleTapAction)
                 }
                 ExplainedRow(caption: L("Swipe left with three fingers.")) {
