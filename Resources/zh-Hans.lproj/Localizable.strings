@@ -326,3 +326,13 @@
 "Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant." = "慢速滚动时滤除轻微抖动，\n快速甩动依然零延迟。";
 "Edge grip rejection" = "边缘防误触死区";
 "Ignores thumb or finger grazes\non the thin side edges." = "忽略握持时大拇指或无名指\n蹭到左右边缘的误触。";
+"Grip learning" = "握姿学习";
+"Adaptive grip precision" = "启用握姿自适应";
+"Adapts wrist tilt, side margins and click\nthresholds from your learned grip." = "按学到的握姿自动校正手腕倾角、\n左右边缘死区与按压阈值。";
+"Continuous learning" = "持续采集学习";
+"Learns your hand posture silently.\nTurn off once trained to lock the model." = "后台静默学习你的握姿习惯，\n学稳定后关闭即可锁定模型。";
+"Show grip heatmap" = "显示握姿热力图";
+"Projects your scroll lane (blue) and\nresting grip zones (amber) onto the mouse." = "在 3D 鼠标上叠加滚动滑道（蓝）\n与常驻搭指区（橙）。";
+"Samples: %d (%d%%)" = "已学习样本：%d 次（置信度 %d%%）";
+"Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%" = "倾角 %+.1f° · 边缘 左%d%%/右%d%% · 分界 %d%%";
+"Reset grip" = "重置握姿";

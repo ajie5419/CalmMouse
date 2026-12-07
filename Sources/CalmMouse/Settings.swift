@@ -28,6 +28,9 @@ final class Settings: ObservableObject {
         static let scrollAcceleration = "scrollAcceleration"
         static let scrollSmoothing = "scrollSmoothing"
         static let edgeRejectionMargin = "edgeRejectionMargin"
+        static let gripAdaptiveEnabled = "gripAdaptiveEnabled"
+        static let gripLearningEnabled = "gripLearningEnabled"
+        static let showGripHeatmap = "showGripHeatmap"
         static let preClickScrollLock = "preClickScrollLock"
         static let clickAntiJitter = "clickAntiJitter"
         static let blockHorizontalScroll = "blockHorizontalScroll"
@@ -134,6 +137,9 @@ final class Settings: ObservableObject {
     @Published var scrollAcceleration: Double { didSet { d.set(scrollAcceleration, forKey: Key.scrollAcceleration); changed() } }
     @Published var scrollSmoothing: Double { didSet { d.set(scrollSmoothing, forKey: Key.scrollSmoothing); changed() } }
     @Published var edgeRejectionMargin: Double { didSet { d.set(edgeRejectionMargin, forKey: Key.edgeRejectionMargin); changed() } }
+    @Published var gripAdaptiveEnabled: Bool { didSet { d.set(gripAdaptiveEnabled, forKey: Key.gripAdaptiveEnabled); changed() } }
+    @Published var gripLearningEnabled: Bool { didSet { d.set(gripLearningEnabled, forKey: Key.gripLearningEnabled); changed() } }
+    @Published var showGripHeatmap: Bool { didSet { d.set(showGripHeatmap, forKey: Key.showGripHeatmap); changed() } }
     @Published var preClickScrollLock: Bool { didSet { d.set(preClickScrollLock, forKey: Key.preClickScrollLock); changed() } }
     @Published var clickAntiJitter: Bool { didSet { d.set(clickAntiJitter, forKey: Key.clickAntiJitter); changed() } }
     @Published var blockHorizontalScroll: Bool { didSet { d.set(blockHorizontalScroll, forKey: Key.blockHorizontalScroll); changed() } }
@@ -188,6 +194,9 @@ final class Settings: ObservableObject {
             Key.scrollAcceleration: 1.0,
             Key.scrollSmoothing: 0.35,
             Key.edgeRejectionMargin: 0.06,
+            Key.gripAdaptiveEnabled: true,
+            Key.gripLearningEnabled: true,
+            Key.showGripHeatmap: true,
             Key.preClickScrollLock: true,
             Key.clickAntiJitter: true,
             Key.blockHorizontalScroll: false,
@@ -230,6 +239,9 @@ final class Settings: ObservableObject {
         scrollAcceleration = d.double(forKey: Key.scrollAcceleration)
         scrollSmoothing = d.double(forKey: Key.scrollSmoothing)
         edgeRejectionMargin = d.double(forKey: Key.edgeRejectionMargin)
+        gripAdaptiveEnabled = d.bool(forKey: Key.gripAdaptiveEnabled)
+        gripLearningEnabled = d.bool(forKey: Key.gripLearningEnabled)
+        showGripHeatmap = d.bool(forKey: Key.showGripHeatmap)
         preClickScrollLock = d.bool(forKey: Key.preClickScrollLock)
         clickAntiJitter = d.bool(forKey: Key.clickAntiJitter)
         blockHorizontalScroll = d.bool(forKey: Key.blockHorizontalScroll)

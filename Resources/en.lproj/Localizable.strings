@@ -327,3 +327,13 @@
 "Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant." = "Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant.";
 "Edge grip rejection" = "Edge grip rejection";
 "Ignores thumb or finger grazes\non the thin side edges." = "Ignores thumb or finger grazes\non the thin side edges.";
+"Grip learning" = "Grip learning";
+"Adaptive grip precision" = "Adaptive grip precision";
+"Adapts wrist tilt, side margins and click\nthresholds from your learned grip." = "Adapts wrist tilt, side margins and click\nthresholds from your learned grip.";
+"Continuous learning" = "Continuous learning";
+"Learns your hand posture silently.\nTurn off once trained to lock the model." = "Learns your hand posture silently.\nTurn off once trained to lock the model.";
+"Show grip heatmap" = "Show grip heatmap";
+"Projects your scroll lane (blue) and\nresting grip zones (amber) onto the mouse." = "Projects your scroll lane (blue) and\nresting grip zones (amber) onto the mouse.";
+"Samples: %d (%d%%)" = "Samples: %d (%d%%)";
+"Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%" = "Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%";
+"Reset grip" = "Reset grip";

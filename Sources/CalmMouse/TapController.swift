@@ -37,6 +37,8 @@ final class TapController {
     private(set) var touchesSeen = 0
     /// Number of fingers currently touching the Magic Mouse surface.
     private(set) var activeTouchCount = 0
+    /// Most recent unfiltered touches (for grip learning on physical clicks).
+    private(set) var lastRawTouches: [TouchSample] = []
 
     // Double-click bookkeeping: macOS doesn't aggregate synthetic clicks for us.
     private var lastTapAt: TimeInterval = -.infinity
@@ -77,18 +79,21 @@ final class TapController {
     var onRestingHorizontalScroll: ((RestingHorizontalScrollOutput) -> Void)?
     /// Fired when edge-only grip suppression state changes.
     var onEdgeOnlyTouchChanged: ((Bool) -> Void)?
+    /// Fired on every raw Multitouch frame so GripProfileStore can learn the user's grip.
+    var onRawTouchFrame: (([TouchSample], TimeInterval) -> Void)?
     private var lastTwoFingerSwipeSuppress = false
     private var lastEdgeOnly = false
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, resting-finger horizontal scroll, edge rejection, or live touch visualization) listens to the Magic Mouse.
+    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, resting-finger horizontal scroll, edge rejection, grip learning, or live touch visualization) listens to the Magic Mouse.
     static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
                           browserGestures: Bool = false, preClickScrollLock: Bool = false,
                           restingFingerHorizontalScroll: Bool = false, edgeRejection: Bool = false,
+                          gripLearning: Bool = false,
                           liveVisualization: Bool = false, mouseType: MouseTypeSetting) -> Bool {
         if liveVisualization && mouseType != .wheelMouse { return true }
-        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock || restingFingerHorizontalScroll || edgeRejection) && mouseType != .wheelMouse
+        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock || restingFingerHorizontalScroll || edgeRejection || gripLearning) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
@@ -182,7 +187,9 @@ final class TapController {
         DispatchQueue.main.async { [self] in
             framesReceived += 1
             touchesSeen += touches.count
+            lastRawTouches = touches
             LiveTouchMonitor.shared.update(touches: touches, at: t)
+            onRawTouchFrame?(touches, t)
 
             let edge = edgeRejection.filter(touches)
             if edge.edgeOnly != lastEdgeOnly {

@@ -28,6 +28,7 @@ final class EventTap {
 
     /// Tap-to-click context feeds. Called on the tap's run loop (main) for Magic Mouse events.
     var onMagicButton: ((_ isDown: Bool, _ t: TimeInterval) -> Void)?
+    var onMagicPhysicalClick: ((_ button: Int, _ t: TimeInterval) -> Void)?
     var onMagicScroll: ((_ deltaMagnitude: Double, _ t: TimeInterval) -> Void)?
     var onMagicHorizontalScroll: ((_ t: TimeInterval) -> Void)?
     /// Returns true when a physical Magic Mouse left-click should be converted to a middle-click
@@ -296,6 +297,9 @@ final class EventTap {
             jitterFilter.buttonDown(x: loc.x, y: loc.y, at: seconds(event))
         } else if event.type == .leftMouseUp {
             jitterFilter.buttonUp()
+        }
+        if isDown {
+            onMagicPhysicalClick?(button, seconds(event))
         }
         onMagicButton?(isDown, seconds(event))
     }

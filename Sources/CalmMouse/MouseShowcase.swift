@@ -58,6 +58,7 @@ struct MouseShowcase<Idle: View>: View {
             // As wide as the column, so the render's shadow fades out on its own beside the stage.
             MouseStageCanvas(stage: stage, model: model, preview: model.isMagicMouse ? preview : nil, finish: finish,
                              showLiveTouches: model.isMagicMouse && settings.liveTouchOverlay,
+                             showGripHeatmap: model.isMagicMouse && settings.showGripHeatmap,
                              tapZoneEnabled: settings.tapZoneEnabled,
                              tapZoneDepth: settings.tapZoneDepth,
                              running: (model.isMagicMouse && preview != nil) || stage.animating)
@@ -114,6 +115,7 @@ private struct MouseStageCanvas: NSViewRepresentable {
     let preview: SettingPreview?
     let finish: MouseFinish
     let showLiveTouches: Bool
+    let showGripHeatmap: Bool
     let tapZoneEnabled: Bool
     let tapZoneDepth: Double
     let running: Bool
@@ -124,6 +126,7 @@ private struct MouseStageCanvas: NSViewRepresentable {
         view.preview = preview
         view.frames = MouseFrames.shared(for: model, finish: finish)
         view.showLiveTouches = showLiveTouches
+        view.showGripHeatmap = showGripHeatmap
         view.tapZoneEnabled = tapZoneEnabled
         view.tapZoneDepth = tapZoneDepth
         view.running = running
@@ -138,11 +141,13 @@ final class MouseStageView: NSView {
     var preview: SettingPreview?
     var frames: MouseFrames?
     var showLiveTouches = false
+    var showGripHeatmap = false
     var tapZoneEnabled = false
     var tapZoneDepth: Double = 0.5
     private var state = MouseStageState()
     private var timer: Timer?
     private var liveObserver: NSObjectProtocol?
+    private var gripObserver: NSObjectProtocol?
 
     private var timerWanted: Bool {
         running || (showLiveTouches && LiveTouchMonitor.shared.hasLiveVisuals(at: MachTime.now()))
@@ -175,6 +180,12 @@ final class MouseStageView: NSView {
             self.updateTimer()
             self.needsDisplay = true
         }
+        gripObserver = NotificationCenter.default.addObserver(
+            forName: GripProfileStore.didUpdate, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.showGripHeatmap else { return }
+            self.needsDisplay = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -182,6 +193,7 @@ final class MouseStageView: NSView {
     deinit {
         timer?.invalidate()
         if let liveObserver { NotificationCenter.default.removeObserver(liveObserver) }
+        if let gripObserver { NotificationCenter.default.removeObserver(gripObserver) }
     }
 
     override var isFlipped: Bool { true }
@@ -206,6 +218,7 @@ final class MouseStageView: NSView {
             cg.translateBy(x: (bounds.width - MouseStage.size.width) / 2, y: 0)
             MouseStageDrawing(pen: pen, state: state, frames: frames,
                               showLiveTouches: showLiveTouches,
+                              showGripHeatmap: showGripHeatmap,
                               tapZoneEnabled: tapZoneEnabled,
                               tapZoneDepth: tapZoneDepth).draw()
             cg.restoreGState()
@@ -546,6 +559,7 @@ private struct MouseStageDrawing {
     let state: MouseStageState
     let frames: MouseFrames
     var showLiveTouches = false
+    var showGripHeatmap = false
     var tapZoneEnabled = false
     var tapZoneDepth: Double = 0.5
 
@@ -569,7 +583,61 @@ private struct MouseStageDrawing {
         }
         if let outgoing = state.outgoing { layer(alpha: state.outgoingAlpha) { drawMarks(outgoing, camera, slide) } }
         if let story = state.story { layer(alpha: state.storyAlpha) { drawMarks(story, camera, slide) } }
+        if showGripHeatmap && state.story == nil { drawGripHeatmap(camera, slide) }
         if showLiveTouches { drawLiveTouches(camera, slide) }
+    }
+
+    /// Learned grip posture heatmap projected onto the 3D Magic Mouse surface:
+    /// cyan = active scroll lane, amber = resting/grip zones, green dashed line = learned click split.
+    private func drawGripHeatmap(_ camera: DeskCamera, _ slide: Double) {
+        let profile = GripProfileStore.shared.profile
+        guard profile.totalSamples > 0 else { return }
+
+        let maxScroll = profile.scrollGrid.max() ?? 0
+        let maxRest = profile.restingGrid.max() ?? 0
+
+        func toLid(_ x: Double, _ y: Double) -> (u: Double, v: Double) {
+            let u = min(max((x - 0.5) * 1.9, -0.95), 0.95)
+            let v = min(max((0.5 - y) * 1.9, -0.95), 0.95)
+            return (u, v)
+        }
+
+        let cols = GripProfile.cols
+        let rows = GripProfile.rows
+        for row in 0..<rows {
+            for col in 0..<cols {
+                let idx = row * cols + col
+                let cx = (Double(col) + 0.5) / Double(cols)
+                let cy = (Double(row) + 0.5) / Double(rows)
+                let (u, v) = toLid(cx, cy)
+
+                if maxScroll > 0, idx < profile.scrollGrid.count {
+                    let norm = profile.scrollGrid[idx] / maxScroll
+                    if norm >= 0.14 {
+                        let disc = path(camera.disc(u: u, v: v, radius: 0.24 + norm * 0.14, slide: slide, steps: 16), closed: true)
+                        pen.fill(disc, NSColor.systemCyan, 0.08 + norm * 0.24)
+                    }
+                }
+                if maxRest > 0, idx < profile.restingGrid.count {
+                    let norm = profile.restingGrid[idx] / maxRest
+                    if norm >= 0.14 {
+                        let disc = path(camera.disc(u: u, v: v, radius: 0.24 + norm * 0.14, slide: slide, steps: 16), closed: true)
+                        pen.fill(disc, NSColor.systemOrange, 0.08 + norm * 0.26)
+                    }
+                }
+            }
+        }
+
+        if profile.clickSamples >= 4 {
+            let splitX = profile.effectiveRightClickSplitX
+            let (u, _) = toLid(splitX, 0.5)
+            let pTop = point(camera.project(MagicMouseFigure.surface(u: u, v: -0.82), slide: slide))
+            let pMid = point(camera.project(MagicMouseFigure.surface(u: u, v: -0.05), slide: slide))
+            var line = Path()
+            line.move(to: pTop)
+            line.addLine(to: pMid)
+            pen.stroke(line, NSColor.systemGreen, 0.72, width: 1.4, cap: .round, dash: [3, 3])
+        }
     }
 
     /// Real-time fingers, fading swipe trails, and the active Tap Zone projected onto the 3D lid.

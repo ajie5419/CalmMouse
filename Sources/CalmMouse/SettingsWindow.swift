@@ -721,6 +721,7 @@ private struct UnmanagedDeviceForm: View {
 /// Settings every Magic Mouse shares.
 private struct MagicMouseForm: View {
     @ObservedObject var settings: Settings
+    @ObservedObject private var grip = GripProfileStore.shared
     let device: DeviceEntry
     @AppStorage("showFineTuning") private var showFineTuning = false
 
@@ -807,6 +808,7 @@ private struct MagicMouseForm: View {
             if TapController.isSupported {
                 tapSection
                 browserGesturesSection
+                gripLearningSection
             }
 
             Section {
@@ -920,6 +922,36 @@ private struct MagicMouseForm: View {
         Picker(title, selection: selection) {
             ForEach(BrowserGestureAction.allCases, id: \.self) { action in
                 Text(LocalizedStringKey(action.label)).tag(action)
+            }
+        }
+    }
+
+    private var gripLearningSection: some View {
+        Section("Grip learning") {
+            ExplainedRow(caption: L("Adapts wrist tilt, side margins and click\nthresholds from your learned grip.")) {
+                Toggle("Adaptive grip precision", isOn: $settings.gripAdaptiveEnabled)
+            }
+            ExplainedRow(caption: L("Learns your hand posture silently.\nTurn off once trained to lock the model.")) {
+                Toggle("Continuous learning", isOn: $settings.gripLearningEnabled)
+            }
+            ExplainedRow(caption: L("Projects your scroll lane (blue) and\nresting grip zones (amber) onto the mouse.")) {
+                Toggle("Show grip heatmap", isOn: $settings.showGripHeatmap)
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: L("Samples: %d (%d%%)"), grip.totalSamples, grip.confidencePercent))
+                        .font(.callout)
+                    Text(String(format: L("Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%"),
+                                grip.scrollTiltDegrees, grip.leftEdgePercent, grip.rightEdgePercent, grip.rightSplitPercent))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Spacer()
+                Button("Reset grip") {
+                    grip.reset(baseEdgeMargin: settings.edgeRejectionMargin)
+                }
+                .disabled(grip.totalSamples == 0)
             }
         }
     }

@@ -36,7 +36,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildStatusItem()
 
         // Tap-to-click context: physical Magic Mouse buttons and real scrolling both veto taps.
-        tap.onMagicButton = { [weak self] isDown, t in self?.tapToClick.physicalButton(isDown: isDown, at: t) }
+        tap.onMagicButton = { [weak self] isDown, t in
+            self?.tapToClick.physicalButton(isDown: isDown, at: t)
+            GripProfileStore.shared.physicalButton(isDown: isDown)
+        }
+        tap.onMagicPhysicalClick = { [weak self] button, t in
+            guard let self else { return }
+            GripProfileStore.shared.notePhysicalClick(
+                button: button,
+                touches: self.tapToClick.lastRawTouches,
+                at: t,
+                baseEdgeMargin: self.settings.edgeRejectionMargin
+            )
+        }
         tap.onMagicScroll = { [weak self] magnitude, t in self?.tapToClick.scrollActivity(deltaMagnitude: magnitude, at: t) }
         tap.onMagicHorizontalScroll = { [weak self] t in self?.tapToClick.noteNativeHorizontalScroll(at: t) }
         tap.shouldConvertClickToMiddle = { [weak self] in
@@ -68,6 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         tapToClick.onEdgeOnlyTouchChanged = { [weak self] edgeOnly in
             self?.blocker.edgeSuppressActive = edgeOnly
+        }
+        tapToClick.onRawTouchFrame = { [weak self] touches, t in
+            guard let self else { return }
+            GripProfileStore.shared.handleFrame(touches, at: t, baseEdgeMargin: self.settings.edgeRejectionMargin)
+        }
+        GripProfileStore.shared.onParametersUpdated = { [weak self] in
+            self?.applySettings()
         }
         LiveTouchMonitor.shared.onVisualizationChanged = { [weak self] _ in
             guard let self, AXIsProcessTrusted() else { return }
@@ -144,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         saveBlockedScrolls()
+        GripProfileStore.shared.saveNow()
         // Hand every mouse back at its normal speed; the next launch sets it again.
         applyPointerSpeeds(enabled: false)
         tap.stop()
@@ -194,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    preClickScrollLock: settings.preClickScrollLock,
                                    restingFingerHorizontalScroll: !settings.blockHorizontalScroll,
                                    edgeRejection: settings.edgeRejectionMargin > 0.001,
+                                   gripLearning: settings.gripLearningEnabled,
                                    liveVisualization: LiveTouchMonitor.shared.isVisualizing,
                                    mouseType: settings.mouseType) {
             tapToClick.start()
@@ -216,12 +237,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applySettings() {
-        blocker.rules = settings.ruleSet
-        tapRecognizer.config = settings.tapConfig
+        let grip = GripProfileStore.shared
+        grip.learner.learningEnabled = settings.gripLearningEnabled
+        var rules = settings.ruleSet
+        var tc = settings.tapConfig
+        if settings.gripAdaptiveEnabled {
+            let p = grip.profile
+            rules.base.scrollTiltRadians = p.effectiveScrollTiltRadians
+            tc.rightSideStart = p.effectiveRightClickSplitX
+            tapToClick.edgeRejection.leftMargin = p.effectiveLeftEdgeMargin(base: settings.edgeRejectionMargin)
+            tapToClick.edgeRejection.rightMargin = p.effectiveRightEdgeMargin(base: settings.edgeRejectionMargin)
+            let pre = p.effectivePreClickThreshold
+            tapToClick.preClick.minPressSize = pre.minSize
+            tapToClick.preClick.sizeJumpThreshold = pre.sizeJump
+        } else {
+            tapToClick.edgeRejection.margin = settings.edgeRejectionMargin
+            tapToClick.preClick.minPressSize = 0.85
+            tapToClick.preClick.sizeJumpThreshold = 0.22
+        }
+        blocker.rules = rules
+        tapRecognizer.config = tc
         tapToClick.gestures.config = settings.gestureConfig
         tapToClick.preClick.enabled = settings.preClickScrollLock
-        tapToClick.edgeRejection.margin = settings.edgeRejectionMargin
         tap.jitterFilter.enabled = settings.clickAntiJitter
+        grip.refreshPublished(baseEdgeMargin: settings.edgeRejectionMargin)
         tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
         tap.mouseType = settings.mouseType
         tap.devices = settings.index

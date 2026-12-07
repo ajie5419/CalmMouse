@@ -457,10 +457,25 @@ public final class ScrollBlocker {
             r.addModifiers = .control
         }
 
+        // Learned wrist tilt compensation: rotates natural slightly-angled vertical strokes
+        // straight so the user's comfortable grip scrolls cleanly along the true vertical axis.
+        var dx = e.deltaX
+        var dy = e.deltaY
+        if abs(config.scrollTiltRadians) > 0.005, e.momentum == .none, (dx != 0 || dy != 0) {
+            let cosT = cos(config.scrollTiltRadians)
+            let sinT = sin(config.scrollTiltRadians)
+            let rotX = dx * cosT + dy * sinT
+            let rotY = -dx * sinT + dy * cosT
+            dx = rotX
+            dy = rotY
+            r.overrideDeltaX = dx
+            r.overrideDeltaY = dy
+        }
+
         // Scroll speed & acceleration curve (Magic Mouse).
         var scale = config.scrollSpeed * extraScale
         if e.momentum == .none, abs(config.scrollAcceleration - 1.0) > 1e-6 {
-            let mag = (e.deltaX * e.deltaX + e.deltaY * e.deltaY).squareRoot()
+            let mag = (dx * dx + dy * dy).squareRoot()
             if mag > 0 {
                 let accel = pow(max(mag, 0.5) / 10.0, config.scrollAcceleration - 1.0)
                 scale *= min(max(accel, 0.25), 4.0)
@@ -473,23 +488,23 @@ public final class ScrollBlocker {
         if config.scrollSmoothing > 0.01, e.momentum == .none,
            (e.phase == .began || e.phase == .changed) {
             if !smoothInitialized {
-                smoothX = e.deltaX
-                smoothY = e.deltaY
+                smoothX = dx
+                smoothY = dy
                 smoothInitialized = true
             } else {
-                let mag = hypot(e.deltaX, e.deltaY)
+                let mag = hypot(dx, dy)
                 // Full smoothing below 4 pt/frame, fading linearly to 0 at 18 pt/frame.
                 let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
                 let w = min(max(config.scrollSmoothing, 0.0), 1.0) * 0.65 * speedFactor
                 if w > 0.01 {
                     let alpha = 1.0 - w
-                    smoothX = alpha * e.deltaX + w * smoothX
-                    smoothY = alpha * e.deltaY + w * smoothY
+                    smoothX = alpha * dx + w * smoothX
+                    smoothY = alpha * dy + w * smoothY
                     r.overrideDeltaX = smoothX
                     r.overrideDeltaY = smoothY
                 } else {
-                    smoothX = e.deltaX
-                    smoothY = e.deltaY
+                    smoothX = dx
+                    smoothY = dy
                 }
             }
         }
@@ -498,8 +513,8 @@ public final class ScrollBlocker {
         // mid-gesture turn onto the perpendicular axis during active finger scrolling.
         if config.axisLock {
             if lockedAxis == nil {
-                cumX += abs(e.deltaX)
-                cumY += abs(e.deltaY)
+                cumX += abs(dx)
+                cumY += abs(dy)
                 let dominant = max(cumX, cumY)
                 let other = min(cumX, cumY)
                 if dominant >= config.axisLockThreshold && dominant >= other * config.axisLockRatio {
@@ -510,8 +525,8 @@ public final class ScrollBlocker {
                 let turnThreshold = max(config.axisLockThreshold * 1.5, 18.0)
                 switch lockedAxis {
                 case .vertical:
-                    if abs(e.deltaX) >= abs(e.deltaY) * 1.6 && abs(e.deltaX) > 0 {
-                        turnCross += abs(e.deltaX)
+                    if abs(dx) >= abs(dy) * 1.6 && abs(dx) > 0 {
+                        turnCross += abs(dx)
                         if turnCross >= turnThreshold {
                             lockedAxis = .horizontal
                             turnCross = 0
@@ -520,8 +535,8 @@ public final class ScrollBlocker {
                         turnCross = 0
                     }
                 case .horizontal:
-                    if abs(e.deltaY) >= abs(e.deltaX) * 1.6 && abs(e.deltaY) > 0 {
-                        turnCross += abs(e.deltaY)
+                    if abs(dy) >= abs(dx) * 1.6 && abs(dy) > 0 {
+                        turnCross += abs(dy)
                         if turnCross >= turnThreshold {
                             lockedAxis = .vertical
                             turnCross = 0

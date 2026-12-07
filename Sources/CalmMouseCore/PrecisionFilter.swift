@@ -190,14 +190,22 @@ public final class RestingFingerHorizontalScroll {
 /// of the Magic Mouse while gripping or moving it. Touches that start in the center and swipe
 /// toward an edge are never rejected.
 public final class EdgeRejectionFilter {
-    /// Width of the ignored band on each side (0.0 = off, 0.06 = 6% on left and 6% on right).
-    public var margin: Double = 0.06
+    /// Width of the ignored band on the left edge (0.0 = off, 0.06 = 6%).
+    public var leftMargin: Double
+    /// Width of the ignored band on the right edge (0.0 = off, 0.06 = 6%).
+    public var rightMargin: Double
+    /// Convenience symmetric accessor.
+    public var margin: Double {
+        get { max(leftMargin, rightMargin) }
+        set { leftMargin = newValue; rightMargin = newValue }
+    }
 
     private var rejectedIDs: Set<Int> = []
     private var seenIDs: Set<Int> = []
 
     public init(margin: Double = 0.06) {
-        self.margin = margin
+        self.leftMargin = margin
+        self.rightMargin = margin
     }
 
     public func reset() {
@@ -207,7 +215,7 @@ public final class EdgeRejectionFilter {
 
     /// Filters out edge-originated grip touches and reports whether *only* edge touches are present.
     public func filter(_ touches: [TouchSample]) -> (touches: [TouchSample], edgeOnly: Bool) {
-        guard margin > 0.001 else {
+        guard leftMargin > 0.001 || rightMargin > 0.001 else {
             reset()
             return (touches, false)
         }
@@ -219,7 +227,7 @@ public final class EdgeRejectionFilter {
         for touch in touches {
             if !seenIDs.contains(touch.id) {
                 seenIDs.insert(touch.id)
-                if touch.x < margin || touch.x > (1.0 - margin) {
+                if touch.x < leftMargin || touch.x > (1.0 - rightMargin) {
                     rejectedIDs.insert(touch.id)
                 }
             }

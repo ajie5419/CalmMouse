@@ -1,0 +1,275 @@
+import Foundation
+
+/// Persistent per-user Magic Mouse grip posture model learned continuously from live
+/// Multitouch frames and physical clicks. Pure value type so it can be serialized to JSON
+/// and unit-tested without hardware.
+public struct GripProfile: Equatable, Codable, Sendable {
+    public static let cols = 12
+    public static let rows = 16
+    public static let cellCount = cols * rows
+
+    /// Heat grid of stationary / resting finger positions (grip & resting right finger).
+    public var restingGrid: [Double]
+    /// Heat grid of active scrolling finger trajectories.
+    public var scrollGrid: [Double]
+
+    public var restingSamples: Int = 0
+    public var scrollSamples: Int = 0
+    public var clickSamples: Int = 0
+
+    /// Learned natural vertical scroll wrist tilt in radians (clamped to ±16°).
+    /// Positive means upward vertical swipes lean slightly toward +X (right).
+    public var scrollTiltAngle: Double = 0.0
+
+    /// Learned left/right physical click finger centroids (normalized X in 0...1).
+    public var leftClickCentroidX: Double = 0.34
+    public var rightClickCentroidX: Double = 0.72
+    public var leftClickCount: Int = 0
+    public var rightClickCount: Int = 0
+
+    /// Learned fingertip contact-size surge right before a physical switch click.
+    public var pressSizeJumpEMA: Double = 0.24
+    public var pressSizePeakEMA: Double = 0.92
+    public var pressSamples: Int = 0
+
+    /// Learned asymmetric side-edge grip bounds from resting touches near the thin edges.
+    public var leftEdgeGripMaxX: Double = 0.06
+    public var leftEdgeSamples: Int = 0
+    public var rightEdgeGripMinX: Double = 0.94
+    public var rightEdgeSamples: Int = 0
+
+    public init() {
+        self.restingGrid = Array(repeating: 0, count: Self.cellCount)
+        self.scrollGrid = Array(repeating: 0, count: Self.cellCount)
+    }
+
+    public var totalSamples: Int { restingSamples + scrollSamples + clickSamples }
+
+    /// Overall learning confidence in 0...1 (reaches 1.0 after 60 samples).
+    public var confidence: Double {
+        min(1.0, Double(totalSamples) / 60.0)
+    }
+
+    /// Confidence-blended wrist tilt angle (radians) for scroll vector straightening.
+    public var effectiveScrollTiltRadians: Double {
+        let weight = min(1.0, Double(scrollSamples) / 30.0)
+        return min(max(scrollTiltAngle, -0.28), 0.28) * weight
+    }
+
+    /// Confidence-blended right-click split boundary X (0.42...0.65).
+    public var effectiveRightClickSplitX: Double {
+        let minSide = min(leftClickCount, rightClickCount)
+        let weight = min(1.0, Double(minSide) / 10.0)
+        let midpoint = (leftClickCentroidX + rightClickCentroidX) * 0.5
+        let clamped = min(max(midpoint, 0.42), 0.65)
+        return 0.60 * (1.0 - weight) + clamped * weight
+    }
+
+    /// Confidence-blended left edge rejection margin based on user's actual left-side grip.
+    public func effectiveLeftEdgeMargin(base: Double) -> Double {
+        guard base > 0.001 else { return 0 }
+        let weight = min(1.0, Double(leftEdgeSamples) / 20.0)
+        let learned = min(max(leftEdgeGripMaxX + 0.012, 0.02), 0.15)
+        return base * (1.0 - weight) + learned * weight
+    }
+
+    /// Confidence-blended right edge rejection margin based on user's actual right-side grip.
+    public func effectiveRightEdgeMargin(base: Double) -> Double {
+        guard base > 0.001 else { return 0 }
+        let weight = min(1.0, Double(rightEdgeSamples) / 20.0)
+        let learned = min(max((1.0 - rightEdgeGripMinX) + 0.012, 0.02), 0.15)
+        return base * (1.0 - weight) + learned * weight
+    }
+
+    /// Confidence-blended pre-click detector thresholds calibrated to the user's fingertip size.
+    public var effectivePreClickThreshold: (minSize: Double, sizeJump: Double) {
+        let weight = min(1.0, Double(pressSamples) / 15.0)
+        let targetMin = min(max(pressSizePeakEMA * 0.85, 0.65), 1.35)
+        let targetJump = min(max(pressSizeJumpEMA * 0.78, 0.15), 0.40)
+        return (
+            minSize: 0.85 * (1.0 - weight) + targetMin * weight,
+            sizeJump: 0.22 * (1.0 - weight) + targetJump * weight
+        )
+    }
+
+    public static func cellIndex(x: Double, y: Double) -> Int {
+        let col = min(max(Int(x * Double(cols)), 0), cols - 1)
+        let row = min(max(Int(y * Double(rows)), 0), rows - 1)
+        return row * cols + col
+    }
+
+    public mutating func depositResting(x: Double, y: Double) {
+        if restingGrid.count != Self.cellCount {
+            restingGrid = Array(repeating: 0, count: Self.cellCount)
+        }
+        let idx = Self.cellIndex(x: x, y: y)
+        restingGrid[idx] += 1.0
+        // Gentle cap/decay so recent posture shifts stay responsive.
+        if restingGrid[idx] > 120 {
+            for i in 0..<restingGrid.count { restingGrid[i] *= 0.85 }
+        }
+    }
+
+    public mutating func depositScroll(x: Double, y: Double) {
+        if scrollGrid.count != Self.cellCount {
+            scrollGrid = Array(repeating: 0, count: Self.cellCount)
+        }
+        let idx = Self.cellIndex(x: x, y: y)
+        scrollGrid[idx] += 1.0
+        if scrollGrid[idx] > 120 {
+            for i in 0..<scrollGrid.count { scrollGrid[i] *= 0.85 }
+        }
+    }
+}
+
+/// Online grip posture learner. Feed raw Magic Mouse Multitouch frames and physical clicks;
+/// updates `profile` smoothly via EMA without storing raw history.
+public final class GripLearner {
+    public var profile: GripProfile
+    public var learningEnabled: Bool = true
+
+    private struct TrackedTouch {
+        var originX: Double
+        var originY: Double
+        var lastX: Double
+        var lastY: Double
+        var baselineSize: Double
+        var lastSize: Double
+        var startTime: TimeInterval
+        var maxMove: Double
+        var lastRestRecordedAt: TimeInterval
+    }
+
+    private var tracked: [Int: TrackedTouch] = [:]
+    private var buttonIsDown = false
+
+    public init(profile: GripProfile = GripProfile()) {
+        self.profile = profile
+    }
+
+    public func reset() {
+        profile = GripProfile()
+        tracked.removeAll()
+    }
+
+    public func physicalButton(isDown: Bool) {
+        buttonIsDown = isDown
+    }
+
+    /// Processes a raw Multitouch frame. Returns `true` if `profile` was updated.
+    @discardableResult
+    public func handleFrame(_ touches: [TouchSample], at t: TimeInterval) -> Bool {
+        let currentIDs = Set(touches.map(\.id))
+        tracked = tracked.filter { currentIDs.contains($0.key) }
+
+        guard learningEnabled else {
+            for touch in touches {
+                if tracked[touch.id] == nil {
+                    tracked[touch.id] = TrackedTouch(
+                        originX: touch.x, originY: touch.y,
+                        lastX: touch.x, lastY: touch.y,
+                        baselineSize: touch.size, lastSize: touch.size,
+                        startTime: t, maxMove: 0, lastRestRecordedAt: t
+                    )
+                }
+            }
+            return false
+        }
+
+        var updated = false
+
+        for touch in touches {
+            guard var state = tracked[touch.id] else {
+                tracked[touch.id] = TrackedTouch(
+                    originX: touch.x, originY: touch.y,
+                    lastX: touch.x, lastY: touch.y,
+                    baselineSize: touch.size, lastSize: touch.size,
+                    startTime: t, maxMove: 0, lastRestRecordedAt: t
+                )
+                continue
+            }
+
+            let stepDx = touch.x - state.lastX
+            let stepDy = touch.y - state.lastY
+            let stepDist = hypot(stepDx, stepDy)
+            let fromOrigin = hypot(touch.x - state.originX, touch.y - state.originY)
+            state.maxMove = max(state.maxMove, fromOrigin)
+
+            // 1. Resting / grip posture sample: finger stationary for >= 0.35s.
+            if !buttonIsDown, state.maxMove <= 0.018, (t - state.startTime) >= 0.35,
+               (t - state.lastRestRecordedAt) >= 0.40 {
+                state.lastRestRecordedAt = t
+                profile.depositResting(x: touch.x, y: touch.y)
+                profile.restingSamples += 1
+                if touch.x < 0.16 {
+                    let alpha = profile.leftEdgeSamples < 10 ? 0.25 : 0.08
+                    profile.leftEdgeGripMaxX = profile.leftEdgeGripMaxX * (1 - alpha) + touch.x * alpha
+                    profile.leftEdgeSamples += 1
+                } else if touch.x > 0.84 {
+                    let alpha = profile.rightEdgeSamples < 10 ? 0.25 : 0.08
+                    profile.rightEdgeGripMinX = profile.rightEdgeGripMinX * (1 - alpha) + touch.x * alpha
+                    profile.rightEdgeSamples += 1
+                }
+                updated = true
+            }
+
+            // 2. Active scrolling lane & wrist tilt angle sample.
+            if !buttonIsDown, stepDist >= 0.012, touch.x >= 0.08, touch.x <= 0.92 {
+                profile.depositScroll(x: touch.x, y: touch.y)
+                profile.scrollSamples += 1
+                if abs(stepDy) >= abs(stepDx) * 1.35 && abs(stepDy) >= 0.015 {
+                    // Normalize direction so both up and down strokes report the same wrist tilt sign.
+                    let signedDx = stepDy >= 0 ? stepDx : -stepDx
+                    let signedDy = abs(stepDy)
+                    let angle = min(max(atan2(signedDx, signedDy), -0.28), 0.28)
+                    let alpha = profile.scrollSamples < 25 ? 0.12 : 0.04
+                    profile.scrollTiltAngle = profile.scrollTiltAngle * (1 - alpha) + angle * alpha
+                }
+                updated = true
+            }
+
+            // Keep a slow-moving baseline size for pre-click calibration.
+            if stepDist < 0.02 && !buttonIsDown {
+                state.baselineSize = state.baselineSize * 0.85 + touch.size * 0.15
+            }
+            state.lastX = touch.x
+            state.lastY = touch.y
+            state.lastSize = touch.size
+            tracked[touch.id] = state
+        }
+
+        return updated
+    }
+
+    /// Records a physical Magic Mouse left (0) or right (1) click to calibrate click centroids
+    /// and pre-click fingertip flattening thresholds.
+    @discardableResult
+    public func notePhysicalClick(button: Int, touches: [TouchSample]) -> Bool {
+        guard learningEnabled, (button == 0 || button == 1), !touches.isEmpty else { return false }
+
+        // Pick the finger pressing hardest (largest contact area).
+        guard let primary = touches.max(by: { $0.size < $1.size }) else { return false }
+
+        if button == 0 {
+            let alpha = profile.leftClickCount < 10 ? 0.20 : 0.06
+            profile.leftClickCentroidX = profile.leftClickCentroidX * (1 - alpha) + primary.x * alpha
+            profile.leftClickCount += 1
+        } else {
+            let alpha = profile.rightClickCount < 10 ? 0.20 : 0.06
+            profile.rightClickCentroidX = profile.rightClickCentroidX * (1 - alpha) + primary.x * alpha
+            profile.rightClickCount += 1
+        }
+        profile.clickSamples += 1
+
+        if let state = tracked[primary.id] {
+            let jump = max(0, primary.size - state.baselineSize)
+            if jump >= 0.08 && primary.size >= 0.55 {
+                let alpha = profile.pressSamples < 15 ? 0.18 : 0.06
+                profile.pressSizePeakEMA = profile.pressSizePeakEMA * (1 - alpha) + primary.size * alpha
+                profile.pressSizeJumpEMA = profile.pressSizeJumpEMA * (1 - alpha) + jump * alpha
+                profile.pressSamples += 1
+            }
+        }
+        return true
+    }
+}
