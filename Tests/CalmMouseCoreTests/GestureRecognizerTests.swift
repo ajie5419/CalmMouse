@@ -46,23 +46,25 @@ final class GestureRecognizerTests: XCTestCase {
         XCTAssertEqual(g.handleFrame([], at: 1.28), [])
     }
 
-    func testThreeFingerSwipeLeftAndRightSwitchTabs() {
+    func testTwoFingerVerticalSwipesSwitchTabs() {
         let g = GestureRecognizer()
-        XCTAssertEqual(g.handleFrame(threeFingers(), at: 1.00), [])
-        XCTAssertEqual(g.handleFrame(threeFingers(dx: -0.22), at: 1.08), [.previousTab])
-        // Still holding 3 fingers doesn't fire twice
-        XCTAssertEqual(g.handleFrame(threeFingers(dx: -0.35), at: 1.12), [])
+        // Swipe up -> previousTab
+        XCTAssertEqual(g.handleFrame(twoFingers(baseID: 1), at: 1.00), [])
+        XCTAssertEqual(g.handleFrame(twoFingers(dy: 0.22, baseID: 1), at: 1.08), [.previousTab])
+        // Still holding doesn't fire twice
+        XCTAssertEqual(g.handleFrame(twoFingers(dy: 0.35, baseID: 1), at: 1.12), [])
         XCTAssertEqual(g.handleFrame([], at: 1.20), [])
 
-        // After cooldown, swipe right -> nextTab
-        XCTAssertEqual(g.handleFrame(threeFingers(), at: 2.00), [])
-        XCTAssertEqual(g.handleFrame(threeFingers(dx: 0.22), at: 2.08), [.nextTab])
+        // After cooldown, swipe down -> nextTab
+        XCTAssertEqual(g.handleFrame(twoFingers(baseID: 3), at: 2.00), [])
+        XCTAssertEqual(g.handleFrame(twoFingers(dy: -0.22, baseID: 3), at: 2.08), [.nextTab])
     }
 
-    func testThreeFingerSwipeUpReopensTab() {
+    func testHorizontalTwoFingerSpaceSwipeDoesNotTriggerTabSwitch() {
         let g = GestureRecognizer()
-        XCTAssertEqual(g.handleFrame(threeFingers(), at: 1.00), [])
-        XCTAssertEqual(g.handleFrame(threeFingers(dy: 0.22), at: 1.08), [.reopenClosedTab])
+        XCTAssertEqual(g.handleFrame(twoFingers(baseID: 1), at: 1.00), [])
+        XCTAssertEqual(g.handleFrame(twoFingers(dx: 0.30, dy: 0.05, baseID: 1), at: 1.08), [])
+        XCTAssertEqual(g.handleFrame([], at: 1.16), [])
     }
 
     func testBrowserBundleIDDetection() {

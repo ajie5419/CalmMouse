@@ -884,17 +884,11 @@ private struct MagicMouseForm: View {
                 ExplainedRow(caption: L("Double-tap with two fingers.\nTurn off Mission Control in Mouse settings.")) {
                     gesturePicker("Two-finger double-tap", selection: $settings.twoFingerDoubleTapAction)
                 }
-                ExplainedRow(caption: L("Swipe left with three fingers.")) {
-                    gesturePicker("Three-finger swipe left", selection: $settings.threeFingerSwipeLeftAction)
+                ExplainedRow(caption: L("Swipe forward with two fingers.\nLeaves macOS Space switching untouched.")) {
+                    gesturePicker("Two-finger swipe up", selection: $settings.twoFingerSwipeUpAction)
                 }
-                ExplainedRow(caption: L("Swipe right with three fingers.")) {
-                    gesturePicker("Three-finger swipe right", selection: $settings.threeFingerSwipeRightAction)
-                }
-                ExplainedRow(caption: L("Swipe forward with three fingers.")) {
-                    gesturePicker("Three-finger swipe up", selection: $settings.threeFingerSwipeUpAction)
-                }
-                ExplainedRow(caption: L("Swipe back with three fingers.")) {
-                    gesturePicker("Three-finger swipe down", selection: $settings.threeFingerSwipeDownAction)
+                ExplainedRow(caption: L("Swipe back with two fingers.\nLeaves macOS Space switching untouched.")) {
+                    gesturePicker("Two-finger swipe down", selection: $settings.twoFingerSwipeDownAction)
                 }
             }
         }

@@ -72,26 +72,22 @@ public struct GestureConfig: Equatable, Sendable {
     public var frontIsHighY: Bool = true
 
     public var twoFingerDoubleTap: BrowserGestureAction = .closeTab
-    public var threeFingerSwipeLeft: BrowserGestureAction = .previousTab
-    public var threeFingerSwipeRight: BrowserGestureAction = .nextTab
-    public var threeFingerSwipeUp: BrowserGestureAction = .reopenClosedTab
-    public var threeFingerSwipeDown: BrowserGestureAction = .none
+    public var twoFingerSwipeUp: BrowserGestureAction = .previousTab
+    public var twoFingerSwipeDown: BrowserGestureAction = .nextTab
 
     // Tunables
     public var twoFingerTapMaxDuration: TimeInterval = 0.32
     public var twoFingerTapMaxMovement: Double = 0.10
     public var twoFingerDoubleTapWindow: TimeInterval = 0.50
-    public var threeFingerSwipeThreshold: Double = 0.18
-    public var threeFingerSwipeMaxDuration: TimeInterval = 0.50
+    public var twoFingerSwipeThreshold: Double = 0.18
+    public var twoFingerSwipeMaxDuration: TimeInterval = 0.50
     public var cooldown: TimeInterval = 0.40
 
     public var hasAnyAction: Bool {
         guard enabled else { return false }
         return twoFingerDoubleTap != .none
-            || threeFingerSwipeLeft != .none
-            || threeFingerSwipeRight != .none
-            || threeFingerSwipeUp != .none
-            || threeFingerSwipeDown != .none
+            || twoFingerSwipeUp != .none
+            || twoFingerSwipeDown != .none
     }
 
     public init() {}
@@ -101,7 +97,7 @@ public struct GestureConfig: Equatable, Sendable {
 
 /// Pure multi-finger gesture recognizer for browser shortcuts:
 /// - Two-finger double-tap (e.g. close tab ⌘W)
-/// - Three-finger swipes (e.g. previous/next tab, reopen closed tab)
+/// - Two-finger vertical swipes (e.g. previous/next tab, without conflicting with macOS horizontal Space swipes)
 public final class GestureRecognizer {
     public var config: GestureConfig
 
@@ -116,11 +112,11 @@ public final class GestureRecognizer {
     private var twoInvalidated = false
     private var lastTwoFingerTapAt: TimeInterval = -.infinity
 
-    // Three-finger swipe tracking
-    private var threeActive = false
-    private var threeStartTime: TimeInterval = 0
-    private var threeStartCentroid: (x: Double, y: Double) = (0, 0)
-    private var threeSwipeFired = false
+    // Two-finger vertical swipe tracking
+    private var twoSwipeActive = false
+    private var twoSwipeStartTime: TimeInterval = 0
+    private var twoSwipeStartCentroid: (x: Double, y: Double) = (0, 0)
+    private var twoSwipeFired = false
 
     public init(config: GestureConfig = GestureConfig()) {
         self.config = config
@@ -130,7 +126,7 @@ public final class GestureRecognizer {
         buttonIsDown = isDown
         if isDown {
             twoInvalidated = true
-            threeSwipeFired = true
+            twoSwipeFired = true
         } else {
             lastButtonUp = t
         }
@@ -142,8 +138,8 @@ public final class GestureRecognizer {
         twoOrigins.removeAll()
         twoInvalidated = false
         lastTwoFingerTapAt = -.infinity
-        threeActive = false
-        threeSwipeFired = false
+        twoSwipeActive = false
+        twoSwipeFired = false
     }
 
     @discardableResult
@@ -154,11 +150,12 @@ public final class GestureRecognizer {
         }
 
         var actions: [BrowserGestureAction] = []
+        if let swipeAction = updateTwoFingerVerticalSwipe(touches, at: t) {
+            twoInvalidated = true
+            actions.append(swipeAction)
+        }
         if let tapAction = updateTwoFingerDoubleTap(touches, at: t) {
             actions.append(tapAction)
-        }
-        if let swipeAction = updateThreeFingerSwipe(touches, at: t) {
-            actions.append(swipeAction)
         }
         return actions
     }
@@ -218,53 +215,44 @@ public final class GestureRecognizer {
         return nil
     }
 
-    // MARK: Three-finger swipe
+    // MARK: Two-finger vertical swipe
 
-    private func updateThreeFingerSwipe(_ touches: [TouchSample], at t: TimeInterval) -> BrowserGestureAction? {
-        let hasSwipe = config.threeFingerSwipeLeft != .none
-            || config.threeFingerSwipeRight != .none
-            || config.threeFingerSwipeUp != .none
-            || config.threeFingerSwipeDown != .none
-        guard hasSwipe else {
-            threeActive = false
+    private func updateTwoFingerVerticalSwipe(_ touches: [TouchSample], at t: TimeInterval) -> BrowserGestureAction? {
+        guard config.twoFingerSwipeUp != .none || config.twoFingerSwipeDown != .none else {
+            twoSwipeActive = false
             return nil
         }
 
-        guard touches.count == 3 else {
-            threeActive = false
-            threeSwipeFired = false
+        guard touches.count == 2 else {
+            twoSwipeActive = false
+            twoSwipeFired = false
             return nil
         }
 
-        let cx = touches.reduce(0.0) { $0 + $1.x } / 3.0
-        let cy = touches.reduce(0.0) { $0 + $1.y } / 3.0
+        let cx = (touches[0].x + touches[1].x) * 0.5
+        let cy = (touches[0].y + touches[1].y) * 0.5
 
-        if !threeActive {
-            threeActive = true
-            threeStartTime = t
-            threeStartCentroid = (cx, cy)
-            threeSwipeFired = buttonIsDown
+        if !twoSwipeActive {
+            twoSwipeActive = true
+            twoSwipeStartTime = t
+            twoSwipeStartCentroid = (cx, cy)
+            twoSwipeFired = buttonIsDown
             return nil
         }
 
-        guard !threeSwipeFired, !buttonIsDown, t >= cooldownUntil,
-              (t - threeStartTime) <= config.threeFingerSwipeMaxDuration else { return nil }
+        guard !twoSwipeFired, !buttonIsDown, t >= cooldownUntil,
+              (t - twoSwipeStartTime) <= config.twoFingerSwipeMaxDuration else { return nil }
 
-        let dx = cx - threeStartCentroid.x
-        let dy = cy - threeStartCentroid.y
-        let dist = hypot(dx, dy)
-        guard dist >= config.threeFingerSwipeThreshold else { return nil }
+        let dx = cx - twoSwipeStartCentroid.x
+        let dy = cy - twoSwipeStartCentroid.y
+        // Strict vertical dominance so macOS's native horizontal two-finger Space swipe never misfires.
+        guard abs(dy) >= config.twoFingerSwipeThreshold, abs(dy) >= abs(dx) * 1.35 else { return nil }
 
-        threeSwipeFired = true
+        twoSwipeFired = true
         cooldownUntil = t + config.cooldown
 
-        let action: BrowserGestureAction
-        if abs(dx) >= abs(dy) {
-            action = dx < 0 ? config.threeFingerSwipeLeft : config.threeFingerSwipeRight
-        } else {
-            let towardFront = config.frontIsHighY ? (dy > 0) : (dy < 0)
-            action = towardFront ? config.threeFingerSwipeUp : config.threeFingerSwipeDown
-        }
+        let towardFront = config.frontIsHighY ? (dy > 0) : (dy < 0)
+        let action = towardFront ? config.twoFingerSwipeUp : config.twoFingerSwipeDown
         return action == .none ? nil : action
     }
 }
