@@ -26,6 +26,8 @@ final class Settings: ObservableObject {
         static let scrollSpeed = "scrollSpeed"
         static let horizontalScrollSpeed = "horizontalScrollSpeed"
         static let scrollAcceleration = "scrollAcceleration"
+        static let scrollSmoothing = "scrollSmoothing"
+        static let edgeRejectionMargin = "edgeRejectionMargin"
         static let preClickScrollLock = "preClickScrollLock"
         static let clickAntiJitter = "clickAntiJitter"
         static let blockHorizontalScroll = "blockHorizontalScroll"
@@ -130,6 +132,8 @@ final class Settings: ObservableObject {
     @Published var scrollSpeed: Double { didSet { d.set(scrollSpeed, forKey: Key.scrollSpeed); changed() } }
     @Published var horizontalScrollSpeed: Double { didSet { d.set(horizontalScrollSpeed, forKey: Key.horizontalScrollSpeed); changed() } }
     @Published var scrollAcceleration: Double { didSet { d.set(scrollAcceleration, forKey: Key.scrollAcceleration); changed() } }
+    @Published var scrollSmoothing: Double { didSet { d.set(scrollSmoothing, forKey: Key.scrollSmoothing); changed() } }
+    @Published var edgeRejectionMargin: Double { didSet { d.set(edgeRejectionMargin, forKey: Key.edgeRejectionMargin); changed() } }
     @Published var preClickScrollLock: Bool { didSet { d.set(preClickScrollLock, forKey: Key.preClickScrollLock); changed() } }
     @Published var clickAntiJitter: Bool { didSet { d.set(clickAntiJitter, forKey: Key.clickAntiJitter); changed() } }
     @Published var blockHorizontalScroll: Bool { didSet { d.set(blockHorizontalScroll, forKey: Key.blockHorizontalScroll); changed() } }
@@ -182,6 +186,8 @@ final class Settings: ObservableObject {
             Key.scrollSpeed: 1.0,
             Key.horizontalScrollSpeed: 1.0,
             Key.scrollAcceleration: 1.0,
+            Key.scrollSmoothing: 0.35,
+            Key.edgeRejectionMargin: 0.06,
             Key.preClickScrollLock: true,
             Key.clickAntiJitter: true,
             Key.blockHorizontalScroll: false,
@@ -222,6 +228,8 @@ final class Settings: ObservableObject {
         scrollSpeed = d.double(forKey: Key.scrollSpeed)
         horizontalScrollSpeed = d.double(forKey: Key.horizontalScrollSpeed)
         scrollAcceleration = d.double(forKey: Key.scrollAcceleration)
+        scrollSmoothing = d.double(forKey: Key.scrollSmoothing)
+        edgeRejectionMargin = d.double(forKey: Key.edgeRejectionMargin)
         preClickScrollLock = d.bool(forKey: Key.preClickScrollLock)
         clickAntiJitter = d.bool(forKey: Key.clickAntiJitter)
         blockHorizontalScroll = d.bool(forKey: Key.blockHorizontalScroll)
@@ -270,6 +278,7 @@ final class Settings: ObservableObject {
         c.scrollSpeed = min(max(scrollSpeed, 0.25), 3.0)
         c.horizontalScrollSpeed = min(max(horizontalScrollSpeed, 0.1), 2.0)
         c.scrollAcceleration = min(max(scrollAcceleration, 0.5), 2.0)
+        c.scrollSmoothing = min(max(scrollSmoothing, 0.0), 1.0)
         c.blockHorizontalScroll = blockHorizontalScroll
         c.modifierActions = modifierActions
         c.reverseMagicMouseScroll = reverseMagicMouseScroll

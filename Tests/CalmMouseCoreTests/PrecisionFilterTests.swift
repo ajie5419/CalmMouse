@@ -114,4 +114,67 @@ final class PrecisionFilterTests: XCTestCase {
             TouchSample(id: 2, x: 0.72, y: 0.62),
         ], at: 2.02))
     }
+
+    func testEdgeRejectionIgnoresSideGripButAllowsCenterToEdgeSwipe() {
+        let f = EdgeRejectionFilter(margin: 0.08)
+        // Touch 1 lands on the thin left edge -> rejected & edgeOnly = true
+        let r1 = f.filter([TouchSample(id: 1, x: 0.04, y: 0.50)])
+        XCTAssertTrue(r1.touches.isEmpty)
+        XCTAssertTrue(r1.edgeOnly)
+
+        // Touch 2 lands in the center while touch 1 stays on the edge -> touch 2 accepted, edgeOnly = false
+        let r2 = f.filter([
+            TouchSample(id: 1, x: 0.05, y: 0.50),
+            TouchSample(id: 2, x: 0.50, y: 0.50),
+        ])
+        XCTAssertEqual(r2.touches.map(\.id), [2])
+        XCTAssertFalse(r2.edgeOnly)
+
+        // Touch 2 swipes into the right edge -> still accepted because it originated in the center
+        let r3 = f.filter([TouchSample(id: 2, x: 0.96, y: 0.50)])
+        XCTAssertEqual(r3.touches.map(\.id), [2])
+        XCTAssertFalse(r3.edgeOnly)
+    }
+
+    func testSmartAxisLockSwitchesAxisOnDeliberateTurn() {
+        var c = BlockerConfig()
+        c.axisLock = true
+        c.axisLockThreshold = 10
+        c.axisLockRatio = 1.4
+        let b = ScrollBlocker(config: c)
+
+        // Lock vertical
+        _ = b.handleScroll(ScrollEvent(timestamp: 0.00, phase: .began, deltaX: 1, deltaY: 6))
+        let lockedV = b.handleScroll(ScrollEvent(timestamp: 0.01, phase: .changed, deltaX: 1, deltaY: 6))
+        guard case .rewrite(let rV) = lockedV else { return XCTFail("expected vertical lock") }
+        XCTAssertTrue(rV.zeroX)
+        XCTAssertFalse(rV.zeroY)
+
+        // Deliberate horizontal turn (>= 18 pt horizontal with negligible vertical) switches to horizontal lock
+        _ = b.handleScroll(ScrollEvent(timestamp: 0.02, phase: .changed, deltaX: 10, deltaY: 0))
+        let switchedH = b.handleScroll(ScrollEvent(timestamp: 0.03, phase: .changed, deltaX: 10, deltaY: 1))
+        guard case .rewrite(let rH) = switchedH else { return XCTFail("expected horizontal switch") }
+        XCTAssertFalse(rH.zeroX)
+        XCTAssertTrue(rH.zeroY)
+    }
+
+    func testLowSpeedSmoothingDampsSlowJitterAndPassesFastFlicks() {
+        var c = BlockerConfig()
+        c.scrollSmoothing = 0.5
+        let b = ScrollBlocker(config: c)
+
+        // First event initializes EMA cleanly
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.00, phase: .began, deltaY: 2.0)), .pass)
+
+        // Slow event gets smoothed toward previous value
+        let slow = b.handleScroll(ScrollEvent(timestamp: 0.01, phase: .changed, deltaY: 4.0))
+        guard case .rewrite(let rSlow) = slow, let oy = rSlow.overrideDeltaY else {
+            return XCTFail("expected smoothed rewrite, got \(slow)")
+        }
+        XCTAssertGreaterThan(oy, 2.0)
+        XCTAssertLessThan(oy, 4.0)
+
+        // Fast flick (>= 18 pt) bypasses smoothing with zero lag
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.02, phase: .changed, deltaY: 25.0)), .pass)
+    }
 }

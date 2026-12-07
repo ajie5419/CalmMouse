@@ -323,3 +323,7 @@
 "Right-click" = "Right-click";
 "Holding Options and Create for half a second turns it on or off too (Xbox: ≡ and ⧉). It steps aside while a game is in front." = "Holding Options and Create for half a second turns it on or off too (Xbox: ≡ and ⧉). It steps aside while a game is in front.";
 "Every device has its own settings in Settings → Devices." = "Every device has its own settings in Settings → Devices.";
+"Low-speed smoothing" = "Low-speed smoothing";
+"Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant." = "Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant.";
+"Edge grip rejection" = "Edge grip rejection";
+"Ignores thumb or finger grazes\non the thin side edges." = "Ignores thumb or finger grazes\non the thin side edges.";

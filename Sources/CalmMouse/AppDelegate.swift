@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let scale = cfg.scrollSpeed * cfg.horizontalScrollSpeed
             self.tapToClick.postSyntheticHorizontalScroll(output, scale: scale, reverse: cfg.reverseMagicMouseScroll)
         }
+        tapToClick.onEdgeOnlyTouchChanged = { [weak self] edgeOnly in
+            self?.blocker.edgeSuppressActive = edgeOnly
+        }
         LiveTouchMonitor.shared.onVisualizationChanged = { [weak self] _ in
             guard let self, AXIsProcessTrusted() else { return }
             self.startTapIfWanted()
@@ -190,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    browserGestures: settings.gestureConfig.hasAnyAction,
                                    preClickScrollLock: settings.preClickScrollLock,
                                    restingFingerHorizontalScroll: !settings.blockHorizontalScroll,
+                                   edgeRejection: settings.edgeRejectionMargin > 0.001,
                                    liveVisualization: LiveTouchMonitor.shared.isVisualizing,
                                    mouseType: settings.mouseType) {
             tapToClick.start()
@@ -216,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tapRecognizer.config = settings.tapConfig
         tapToClick.gestures.config = settings.gestureConfig
         tapToClick.preClick.enabled = settings.preClickScrollLock
+        tapToClick.edgeRejection.margin = settings.edgeRejectionMargin
         tap.jitterFilter.enabled = settings.clickAntiJitter
         tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
         tap.mouseType = settings.mouseType

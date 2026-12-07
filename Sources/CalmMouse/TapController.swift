@@ -23,6 +23,7 @@ final class TapController {
     let gestures: GestureRecognizer
     let preClick = PreClickDetector()
     let restingHorizontalScroll = RestingFingerHorizontalScroll()
+    let edgeRejection = EdgeRejectionFilter()
     private let log = Logger(subsystem: "com.mose.app", category: "tap-to-click")
 
     private var devices: [Multitouch.DeviceRef] = []
@@ -74,17 +75,20 @@ final class TapController {
     var onPreClickDetected: (() -> Void)?
     /// Fired when one finger rests on the surface while another finger swipes horizontally.
     var onRestingHorizontalScroll: ((RestingHorizontalScrollOutput) -> Void)?
+    /// Fired when edge-only grip suppression state changes.
+    var onEdgeOnlyTouchChanged: ((Bool) -> Void)?
     private var lastTwoFingerSwipeSuppress = false
+    private var lastEdgeOnly = false
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
-    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, resting-finger horizontal scroll, or live touch visualization) listens to the Magic Mouse.
+    /// Tap to click (or three-finger middle-click, browser gestures, pre-click lock, resting-finger horizontal scroll, edge rejection, or live touch visualization) listens to the Magic Mouse.
     static func shouldRun(enabled: Bool, tapToClick: Bool, threeFingerMiddleClick: Bool = false,
                           browserGestures: Bool = false, preClickScrollLock: Bool = false,
-                          restingFingerHorizontalScroll: Bool = false,
+                          restingFingerHorizontalScroll: Bool = false, edgeRejection: Bool = false,
                           liveVisualization: Bool = false, mouseType: MouseTypeSetting) -> Bool {
         if liveVisualization && mouseType != .wheelMouse { return true }
-        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock || restingFingerHorizontalScroll) && mouseType != .wheelMouse
+        return enabled && (tapToClick || threeFingerMiddleClick || browserGestures || preClickScrollLock || restingFingerHorizontalScroll || edgeRejection) && mouseType != .wheelMouse
     }
 
     fileprivate static var shared: TapController?
@@ -116,6 +120,11 @@ final class TapController {
         recognizer.reset()
         gestures.reset()
         restingHorizontalScroll.reset()
+        edgeRejection.reset()
+        if lastEdgeOnly {
+            lastEdgeOnly = false
+            onEdgeOnlyTouchChanged?(false)
+        }
     }
 
     private func attachDevices() {
@@ -173,14 +182,22 @@ final class TapController {
         DispatchQueue.main.async { [self] in
             framesReceived += 1
             touchesSeen += touches.count
-            activeTouchCount = touches.count
-            if preClick.detect(touches) {
+            LiveTouchMonitor.shared.update(touches: touches, at: t)
+
+            let edge = edgeRejection.filter(touches)
+            if edge.edgeOnly != lastEdgeOnly {
+                lastEdgeOnly = edge.edgeOnly
+                onEdgeOnlyTouchChanged?(edge.edgeOnly)
+            }
+            let activeTouches = edge.touches
+            activeTouchCount = activeTouches.count
+
+            if preClick.detect(activeTouches) {
                 onPreClickDetected?()
             }
-            if let hScroll = restingHorizontalScroll.handleFrame(touches, at: t) {
+            if let hScroll = restingHorizontalScroll.handleFrame(activeTouches, at: t) {
                 onRestingHorizontalScroll?(hScroll)
             }
-            LiveTouchMonitor.shared.update(touches: touches, at: t)
 
             let cursor = CGEvent(source: nil)?.location
             let cursorMoving: Bool
@@ -191,8 +208,8 @@ final class TapController {
             }
             lastCursorPosition = cursor
 
-            handle(recognizer.handleFrame(touches, at: t, cursorMoving: cursorMoving))
-            for action in gestures.handleFrame(touches, at: t) {
+            handle(recognizer.handleFrame(activeTouches, at: t, cursorMoving: cursorMoving))
+            for action in gestures.handleFrame(activeTouches, at: t) {
                 performBrowserGesture(action)
             }
             let suppressing = gestures.isTwoFingerVerticalSwiping

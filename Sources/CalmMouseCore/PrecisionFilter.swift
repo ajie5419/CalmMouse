@@ -186,6 +186,51 @@ public final class RestingFingerHorizontalScroll {
     }
 }
 
+/// Edge palm/grip rejection: ignores accidental touches that land on the thin left/right edges
+/// of the Magic Mouse while gripping or moving it. Touches that start in the center and swipe
+/// toward an edge are never rejected.
+public final class EdgeRejectionFilter {
+    /// Width of the ignored band on each side (0.0 = off, 0.06 = 6% on left and 6% on right).
+    public var margin: Double = 0.06
+
+    private var rejectedIDs: Set<Int> = []
+    private var seenIDs: Set<Int> = []
+
+    public init(margin: Double = 0.06) {
+        self.margin = margin
+    }
+
+    public func reset() {
+        rejectedIDs.removeAll()
+        seenIDs.removeAll()
+    }
+
+    /// Filters out edge-originated grip touches and reports whether *only* edge touches are present.
+    public func filter(_ touches: [TouchSample]) -> (touches: [TouchSample], edgeOnly: Bool) {
+        guard margin > 0.001 else {
+            reset()
+            return (touches, false)
+        }
+
+        let currentIDs = Set(touches.map(\.id))
+        rejectedIDs.formIntersection(currentIDs)
+        seenIDs.formIntersection(currentIDs)
+
+        for touch in touches {
+            if !seenIDs.contains(touch.id) {
+                seenIDs.insert(touch.id)
+                if touch.x < margin || touch.x > (1.0 - margin) {
+                    rejectedIDs.insert(touch.id)
+                }
+            }
+        }
+
+        let accepted = touches.filter { !rejectedIDs.contains($0.id) }
+        let edgeOnly = !touches.isEmpty && accepted.isEmpty
+        return (accepted, edgeOnly)
+    }
+}
+
 /// Click anti-jitter filter: absorbs tiny accidental cursor drags (2-4 px) during the first
 /// ~60 ms after a stiff Magic Mouse physical button press, without delaying intentional drags
 /// that move past `maxDistance`.

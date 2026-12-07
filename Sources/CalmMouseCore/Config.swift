@@ -82,6 +82,9 @@ public struct BlockerConfig: Equatable, Sendable, Codable {
     /// Magic Mouse scroll acceleration curve exponent (0.5...2.0, 1.0 = macOS default).
     /// Below 1.0 flattens fast flicks for precision; above 1.0 boosts fast flicks.
     public var scrollAcceleration: Double = 1.0
+    /// Low-speed micro-scroll smoothing (0.0 = off, 1.0 = max EMA damping at slow speeds;
+    /// automatically fades to 0 on fast flicks so high-speed scrolling has zero lag).
+    public var scrollSmoothing: Double = 0.0
 
     /// Ignore sideways scrolling from the Magic Mouse completely.
     public var blockHorizontalScroll: Bool = false
@@ -108,8 +111,8 @@ extension BlockerConfig {
     private enum CodingKeys: String, CodingKey {
         case blockScrollWhileClicked, releaseGrace, deadZone, axisLock, axisLockThreshold,
              axisLockRatio, momentumEnabled, momentumDecay, scrollSpeed, horizontalScrollSpeed,
-             scrollAcceleration, blockHorizontalScroll, disableScrollEntirely, modifierActions,
-             reverseMagicMouseScroll
+             scrollAcceleration, scrollSmoothing, blockHorizontalScroll, disableScrollEntirely,
+             modifierActions, reverseMagicMouseScroll
     }
 
     public init(from decoder: Decoder) throws {
@@ -126,6 +129,7 @@ extension BlockerConfig {
         s.scrollSpeed = try c.decodeIfPresent(Double.self, forKey: .scrollSpeed) ?? s.scrollSpeed
         s.horizontalScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .horizontalScrollSpeed) ?? s.horizontalScrollSpeed
         s.scrollAcceleration = try c.decodeIfPresent(Double.self, forKey: .scrollAcceleration) ?? s.scrollAcceleration
+        s.scrollSmoothing = try c.decodeIfPresent(Double.self, forKey: .scrollSmoothing) ?? s.scrollSmoothing
         s.blockHorizontalScroll = try c.decodeIfPresent(Bool.self, forKey: .blockHorizontalScroll) ?? s.blockHorizontalScroll
         s.disableScrollEntirely = try c.decodeIfPresent(Bool.self, forKey: .disableScrollEntirely) ?? s.disableScrollEntirely
         let raw = try c.decodeIfPresent([Int: ScrollAction].self, forKey: .modifierActions) ?? [:]

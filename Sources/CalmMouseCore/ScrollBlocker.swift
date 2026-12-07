@@ -57,12 +57,16 @@ public struct ScrollRewrite: Equatable, Sendable {
         get { scaleY }
         set { scaleX = newValue; scaleY = newValue }
     }
+    /// Optional explicit point-delta overrides (used by low-speed micro-scroll smoothing).
+    public var overrideDeltaX: Double?
+    public var overrideDeltaY: Double?
     public var addModifiers: ModifierCombo
     public var removeModifiers: ModifierCombo
 
     public init(phase: ScrollPhase, momentum: MomentumPhase, zeroX: Bool = false, zeroY: Bool = false,
                 swapAxes: Bool = false, invert: Bool = false, scale: Double = 1.0,
                 scaleX: Double? = nil, scaleY: Double? = nil,
+                overrideDeltaX: Double? = nil, overrideDeltaY: Double? = nil,
                 addModifiers: ModifierCombo = [], removeModifiers: ModifierCombo = []) {
         self.phase = phase
         self.momentum = momentum
@@ -72,6 +76,8 @@ public struct ScrollRewrite: Equatable, Sendable {
         self.invert = invert
         self.scaleX = scaleX ?? scale
         self.scaleY = scaleY ?? scale
+        self.overrideDeltaX = overrideDeltaX
+        self.overrideDeltaY = overrideDeltaY
         self.addModifiers = addModifiers
         self.removeModifiers = removeModifiers
     }
@@ -81,6 +87,7 @@ public struct ScrollRewrite: Equatable, Sendable {
         phase == e.phase && momentum == e.momentum && !swapAxes && !invert
             && (abs(scaleX - 1.0) < 1e-6 || e.deltaX == 0)
             && (abs(scaleY - 1.0) < 1e-6 || e.deltaY == 0)
+            && overrideDeltaX == nil && overrideDeltaY == nil
             && addModifiers.isEmpty && removeModifiers.isEmpty
             && (!zeroX || e.deltaX == 0) && (!zeroY || e.deltaY == 0)
     }
@@ -114,6 +121,8 @@ public final class ScrollBlocker {
     /// External gesture suppression (e.g. two-finger browser swipe): cleanly blocks Magic Mouse
     /// scrolling and its trailing momentum while multi-finger browser gestures are in flight.
     public var externalSuppressActive = false
+    /// Edge palm/grip rejection: true while *only* edge-graze touches are on the surface.
+    public var edgeSuppressActive = false
     private var externalSuppressUntil: TimeInterval = 0
 
     // Gesture bookkeeping.
@@ -136,10 +145,16 @@ public final class ScrollBlocker {
     private var deadZoneTravel: Double = 0
     private var deadZonePassed = true
 
-    // Axis lock.
+    // Axis lock (smart: locks against slight diagonal drift, unlocks on deliberate mid-gesture turn).
     private var cumX: Double = 0
     private var cumY: Double = 0
     private var lockedAxis: ScrollAxis?
+    private var turnCross: Double = 0
+
+    // Low-speed micro-scroll smoothing (EMA).
+    private var smoothX: Double = 0
+    private var smoothY: Double = 0
+    private var smoothInitialized = false
 
     public init(rules: RuleSet = RuleSet()) {
         self.rules = rules
@@ -215,7 +230,7 @@ public final class ScrollBlocker {
     }
 
     public func isBlocking(at t: TimeInterval) -> Bool {
-        if externalSuppressActive || t < externalSuppressUntil { return true }
+        if externalSuppressActive || edgeSuppressActive || t < externalSuppressUntil { return true }
         guard config.blockScrollWhileClicked else { return false }
         return !buttonsDown.isEmpty || t < blockUntil
     }
@@ -396,6 +411,10 @@ public final class ScrollBlocker {
         cumX = 0
         cumY = 0
         lockedAxis = nil
+        turnCross = 0
+        smoothX = 0
+        smoothY = 0
+        smoothInitialized = false
     }
 
     /// A click arrived mid-gesture. If apps have seen the gesture, hand them a clean ending
@@ -450,7 +469,33 @@ public final class ScrollBlocker {
         r.scaleY = scale
         r.scaleX = scale * config.horizontalScrollSpeed
 
-        // Axis lock: once a gesture commits to an axis, zero the other one.
+        // Low-speed micro-scroll smoothing (adaptive EMA: smooths slow jitter, zero lag on fast flicks).
+        if config.scrollSmoothing > 0.01, e.momentum == .none,
+           (e.phase == .began || e.phase == .changed) {
+            if !smoothInitialized {
+                smoothX = e.deltaX
+                smoothY = e.deltaY
+                smoothInitialized = true
+            } else {
+                let mag = hypot(e.deltaX, e.deltaY)
+                // Full smoothing below 4 pt/frame, fading linearly to 0 at 18 pt/frame.
+                let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
+                let w = min(max(config.scrollSmoothing, 0.0), 1.0) * 0.65 * speedFactor
+                if w > 0.01 {
+                    let alpha = 1.0 - w
+                    smoothX = alpha * e.deltaX + w * smoothX
+                    smoothY = alpha * e.deltaY + w * smoothY
+                    r.overrideDeltaX = smoothX
+                    r.overrideDeltaY = smoothY
+                } else {
+                    smoothX = e.deltaX
+                    smoothY = e.deltaY
+                }
+            }
+        }
+
+        // Smart axis lock: locks against slight diagonal drift, but allows a deliberate
+        // mid-gesture turn onto the perpendicular axis during active finger scrolling.
         if config.axisLock {
             if lockedAxis == nil {
                 cumX += abs(e.deltaX)
@@ -459,6 +504,33 @@ public final class ScrollBlocker {
                 let other = min(cumX, cumY)
                 if dominant >= config.axisLockThreshold && dominant >= other * config.axisLockRatio {
                     lockedAxis = cumY >= cumX ? .vertical : .horizontal
+                    turnCross = 0
+                }
+            } else if e.momentum == .none {
+                let turnThreshold = max(config.axisLockThreshold * 1.5, 18.0)
+                switch lockedAxis {
+                case .vertical:
+                    if abs(e.deltaX) >= abs(e.deltaY) * 1.6 && abs(e.deltaX) > 0 {
+                        turnCross += abs(e.deltaX)
+                        if turnCross >= turnThreshold {
+                            lockedAxis = .horizontal
+                            turnCross = 0
+                        }
+                    } else {
+                        turnCross = 0
+                    }
+                case .horizontal:
+                    if abs(e.deltaY) >= abs(e.deltaX) * 1.6 && abs(e.deltaY) > 0 {
+                        turnCross += abs(e.deltaY)
+                        if turnCross >= turnThreshold {
+                            lockedAxis = .vertical
+                            turnCross = 0
+                        }
+                    } else {
+                        turnCross = 0
+                    }
+                case nil:
+                    break
                 }
             }
             switch lockedAxis {

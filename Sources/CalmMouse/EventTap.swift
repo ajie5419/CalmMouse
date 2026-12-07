@@ -360,6 +360,13 @@ final class EventTap {
         var fixedY = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
         var fixedX = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
 
+        if let ox = r.overrideDeltaX {
+            pointX = ox; fixedX = ox; lineX = ox / 8.0
+        }
+        if let oy = r.overrideDeltaY {
+            pointY = oy; fixedY = oy; lineY = oy / 8.0
+        }
+
         if r.swapAxes {
             swap(&pointX, &pointY); swap(&lineX, &lineY); swap(&fixedX, &fixedY)
         }

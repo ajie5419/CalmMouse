@@ -322,3 +322,7 @@
 "Right-click" = "右键点按";
 "Holding Options and Create for half a second turns it on or off too (Xbox: ≡ and ⧉). It steps aside while a game is in front." = "同时按住 Options 和 Create 半秒也能开关（Xbox：≡ 和 ⧉）。游戏在前台时会自动停用。";
 "Every device has its own settings in Settings → Devices." = "每个设备的设置都在设置 → 设备里。";
+"Low-speed smoothing" = "低速微动平滑";
+"Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant." = "慢速滚动时滤除轻微抖动，\n快速甩动依然零延迟。";
+"Edge grip rejection" = "边缘防误触死区";
+"Ignores thumb or finger grazes\non the thin side edges." = "忽略握持时大拇指或无名指\n蹭到左右边缘的误触。";

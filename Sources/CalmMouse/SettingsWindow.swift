@@ -788,6 +788,16 @@ private struct MagicMouseForm: View {
                     SliderRow("Scroll acceleration", value: $settings.scrollAcceleration, in: 0.5...2.0, step: 0.05,
                               from: "Flat", to: "Boost")
                 }
+                ExplainedRow(caption: L("Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant.")) {
+                    SliderRow("Low-speed smoothing", value: $settings.scrollSmoothing, in: 0.0...1.0, step: 0.05,
+                              reading: settings.scrollSmoothing <= 0.01 ? L("Off") : "\(Int((settings.scrollSmoothing * 100).rounded()))%")
+                }
+                if TapController.isSupported {
+                    ExplainedRow(caption: L("Ignores thumb or finger grazes\non the thin side edges.")) {
+                        SliderRow("Edge grip rejection", value: $settings.edgeRejectionMargin, in: 0.0...0.15, step: 0.01,
+                                  reading: settings.edgeRejectionMargin <= 0.005 ? L("Off") : "\(Int((settings.edgeRejectionMargin * 100).rounded()))%")
+                    }
+                }
                 ExplainedRow(preview: .reverseScroll(on: settings.reverseMagicMouseScroll),
                              caption: L("Flips only the Magic Mouse.\nThe trackpad stays as it is.")) {
                     Toggle("Reverse direction", isOn: $settings.reverseMagicMouseScroll)
