@@ -124,6 +124,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(activeAppChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        // Recover cleanly from sleep/wake and screen unlock (Bluetooth reconnects and macOS
+        // resets HID pointer acceleration and can disable event taps across sleep).
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(systemDidWake),
+            name: NSWorkspace.didWakeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(systemDidWake),
+            name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         updateActiveApp()
 
         battery.onUpdate = { [weak self] _ in
@@ -212,6 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tap.start()
         } else {
             tap.stop()
+            blocker.forceReleaseAllButtons(at: MachTime.now())
+            blocker.edgeSuppressActive = false
+            blocker.externalSuppressActive = false
         }
         // Posting the synthetic clicks needs the same Accessibility grant as the event tap,
         // so tap-to-click rides the same lifecycle.
@@ -289,6 +300,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func activeAppChanged() { updateActiveApp() }
+
+    @objc private func systemDidWake() {
+        blocker.forceReleaseAllButtons(at: MachTime.now())
+        blocker.edgeSuppressActive = false
+        blocker.externalSuppressActive = false
+        guard settings.enabled, AXIsProcessTrusted() else { return }
+        tap.ensureEnabled()
+        tapToClick.reattachAfterWake()
+        // Re-apply HID pointer speed / linear acceleration and re-scan Bluetooth Magic Mouse
+        // after a short settle delay once Bluetooth finishes reconnecting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.settings.enabled else { return }
+            self.mice.refresh()
+            self.applyPointerSpeeds(enabled: true)
+            self.tapToClick.reattachAfterWake()
+            self.battery.poll()
+        }
+    }
 
     private func updateActiveApp() {
         let app = NSWorkspace.shared.frontmostApplication

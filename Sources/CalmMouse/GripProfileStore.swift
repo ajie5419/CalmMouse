@@ -113,7 +113,8 @@ final class GripProfileStore: ObservableObject {
     }
 
     private static func load(from url: URL) -> GripProfile? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(GripProfile.self, from: data)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(GripProfile.self, from: data) else { return nil }
+        return decoded.sanitized()
     }
 }

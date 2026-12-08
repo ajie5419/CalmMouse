@@ -148,6 +148,19 @@ final class EventTap {
         return true
     }
 
+    /// Re-enables the Mach port if macOS silently disabled it across sleep, screen lock, or
+    /// secure text entry, and clears any stale in-flight button/drag state.
+    func ensureEnabled() {
+        middleClickConverted = false
+        jitterFilter.reset()
+        if let port = tap {
+            CGEvent.tapEnable(tap: port, enable: true)
+        }
+        if let movedPort = movedTap {
+            CGEvent.tapEnable(tap: movedPort, enable: syntheticDragClickState != nil)
+        }
+    }
+
     func stop() {
         guard let port = tap else { return }
         CGEvent.tapEnable(tap: port, enable: false)

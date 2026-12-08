@@ -122,6 +122,45 @@ public struct GripProfile: Equatable, Codable, Sendable {
             for i in 0..<scrollGrid.count { scrollGrid[i] *= 0.85 }
         }
     }
+
+    /// Guards against NaN/Inf or truncated grids if a persisted profile file was corrupted.
+    public func sanitized() -> GripProfile {
+        var p = self
+        func clean(_ v: Double, fallback: Double, min lo: Double, max hi: Double) -> Double {
+            guard v.isFinite else { return fallback }
+            return Swift.min(Swift.max(v, lo), hi)
+        }
+        if p.restingGrid.count != Self.cellCount {
+            p.restingGrid = Array(repeating: 0, count: Self.cellCount)
+        } else {
+            for i in 0..<p.restingGrid.count {
+                if !p.restingGrid[i].isFinite || p.restingGrid[i] < 0 { p.restingGrid[i] = 0 }
+            }
+        }
+        if p.scrollGrid.count != Self.cellCount {
+            p.scrollGrid = Array(repeating: 0, count: Self.cellCount)
+        } else {
+            for i in 0..<p.scrollGrid.count {
+                if !p.scrollGrid[i].isFinite || p.scrollGrid[i] < 0 { p.scrollGrid[i] = 0 }
+            }
+        }
+        p.restingSamples = max(0, p.restingSamples)
+        p.scrollSamples = max(0, p.scrollSamples)
+        p.clickSamples = max(0, p.clickSamples)
+        p.leftClickCount = max(0, p.leftClickCount)
+        p.rightClickCount = max(0, p.rightClickCount)
+        p.pressSamples = max(0, p.pressSamples)
+        p.leftEdgeSamples = max(0, p.leftEdgeSamples)
+        p.rightEdgeSamples = max(0, p.rightEdgeSamples)
+        p.scrollTiltAngle = clean(p.scrollTiltAngle, fallback: 0.0, min: -0.28, max: 0.28)
+        p.leftClickCentroidX = clean(p.leftClickCentroidX, fallback: 0.34, min: 0.0, max: 1.0)
+        p.rightClickCentroidX = clean(p.rightClickCentroidX, fallback: 0.72, min: 0.0, max: 1.0)
+        p.pressSizeJumpEMA = clean(p.pressSizeJumpEMA, fallback: 0.24, min: 0.05, max: 1.0)
+        p.pressSizePeakEMA = clean(p.pressSizePeakEMA, fallback: 0.92, min: 0.3, max: 3.0)
+        p.leftEdgeGripMaxX = clean(p.leftEdgeGripMaxX, fallback: 0.06, min: 0.0, max: 0.20)
+        p.rightEdgeGripMinX = clean(p.rightEdgeGripMinX, fallback: 0.94, min: 0.80, max: 1.0)
+        return p
+    }
 }
 
 /// Online grip posture learner. Feed raw Magic Mouse Multitouch frames and physical clicks;

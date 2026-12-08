@@ -149,6 +149,25 @@ final class TapController {
         }
     }
 
+    /// Re-attaches Magic Mouse Multitouch devices immediately (e.g. after Mac wake or unlock)
+    /// and resets all in-flight gesture state so nothing stays wedged across sleep.
+    func reattachAfterWake() {
+        guard Multitouch.isAvailable else { return }
+        attachDevices()
+        endDragIfActive()
+        recognizer.reset()
+        gestures.reset()
+        restingHorizontalScroll.reset()
+        stopSyntheticCoast(sendEnd: true)
+        edgeRejection.reset()
+        preClick.reset()
+        synthGestureOpen = false
+        if lastEdgeOnly {
+            lastEdgeOnly = false
+            onEdgeOnlyTouchChanged?(false)
+        }
+    }
+
     private func attachDevices() {
         detachDevices()
         let found = Multitouch.magicMouseDevices()

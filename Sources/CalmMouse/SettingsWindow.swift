@@ -148,7 +148,8 @@ private final class SettingsPanesController: NSTabViewController {
         }
         pane(.general) { GeneralPane(settings: settings, updater: updater, mice: mice) }
         pane(.devices) {
-            DevicesPane(settings: settings, mice: mice) { [weak self] in self?.devicesMinimumChanged($0) }
+            let onHeight: (CGFloat) -> Void = { [weak self] in self?.devicesMinimumChanged($0) }
+            return DevicesPane(settings: settings, mice: mice, onMinimumHeight: onHeight)
         }
         pane(.advanced) { AdvancedPane(settings: settings, mice: mice) }
 
