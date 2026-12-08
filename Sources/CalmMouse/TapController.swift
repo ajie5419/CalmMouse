@@ -179,6 +179,7 @@ final class TapController {
         }
         if !devices.isEmpty {
             log.info("listening for touches on \(self.devices.count) Magic Mouse device(s)")
+            Diagnostics.record(.device, "multitouch attached (\(self.devices.count) Magic Mouse)")
         }
     }
 
@@ -418,6 +419,7 @@ final class TapController {
         }
         middleTapsPosted += 1
         log.info("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
+        Diagnostics.record(.tap, "3-finger tap -> middle click")
     }
 
     /// Synthesizes a smooth continuous horizontal scroll event (with adaptive low-speed
@@ -445,6 +447,7 @@ final class TapController {
             synthLastAt = now
             synthVelocityX = 0
             synthGestureOpen = true
+            Diagnostics.record(.scroll, "resting-finger horizontal scroll began")
             emitSyntheticHorizontalEvent(pointX: rawX, scrollPhase: 1, momentumPhase: 0)
 
         case .changed(let dx):
@@ -571,6 +574,7 @@ final class TapController {
         up.post(tap: .cghidEventTap)
         onBrowserGestureFired?()
         log.info("browser gesture → \(action.rawValue)")
+        Diagnostics.record(.gesture, "browser gesture -> \(action.rawValue)")
     }
 
     private func postRightClick() {

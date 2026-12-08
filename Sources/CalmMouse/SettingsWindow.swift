@@ -350,6 +350,11 @@ private struct GeneralPane: View {
             UpdatesSection(updater: updater)
 
             Section(L("Support")) {
+                LabeledContent("Diagnostics") {
+                    Button("Export Diagnostics…") {
+                        NotificationCenter.default.post(name: Diagnostics.exportRequested, object: nil)
+                    }
+                }
                 LabeledContent("Something not right?") {
                     Button("Send Feedback…") {
                         NotificationCenter.default.post(name: Feedback.sendRequested, object: nil)

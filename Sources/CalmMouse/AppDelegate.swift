@@ -150,6 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(sendFeedback),
                                                name: Feedback.sendRequested, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(exportDiagnostics),
+                                               name: Diagnostics.exportRequested, object: nil)
         _ = settings.firstLaunchDate        // starts the invite's one-week clock
         NotificationCenter.default.addObserver(self, selector: #selector(openOnboarding),
                                                name: .calmMouseShowOnboarding, object: nil)
@@ -302,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func activeAppChanged() { updateActiveApp() }
 
     @objc private func systemDidWake() {
+        Diagnostics.record(.system, "system wake / unlock recovery")
         blocker.forceReleaseAllButtons(at: MachTime.now())
         blocker.edgeSuppressActive = false
         blocker.externalSuppressActive = false
@@ -321,7 +324,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateActiveApp() {
         let app = NSWorkspace.shared.frontmostApplication
-        blocker.setActiveApp(bundleID: app?.bundleIdentifier)
+        let bid = app?.bundleIdentifier
+        if bid != blocker.activeBundleID {
+            Diagnostics.record(.system, "active app -> \(bid ?? "unknown")")
+        }
+        blocker.setActiveApp(bundleID: bid)
         updateMultiFingerScrollSuppression(swiping: tapToClick.gestures.isTwoFingerVerticalSwiping)
         refreshStatusIcon()
     }
@@ -633,6 +640,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openAccessibility() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
         NSWorkspace.shared.open(url)
+    }
+
+    @objc private func exportDiagnostics() {
+        mice.refresh()
+        let info = Bundle.main.infoDictionary
+        let ver = (info?["CFBundleShortVersionString"] as? String) ?? "dev"
+        let build = (info?["CFBundleVersion"] as? String) ?? "dev"
+        let grip = GripProfileStore.shared
+        let conflicts = ConflictMonitor.shared.conflicts.map(\.name)
+        let connectedMice = mice.connected.map(\.summary)
+        let metadata: [(String, String)] = [
+            ("App", "mosE \(ver) (\(build))"),
+            ("macOS", Feedback.macOSVersion),
+            ("Mac", Feedback.macModel),
+            ("Accessibility", AXIsProcessTrusted() ? "granted" : "missing"),
+            ("Enabled", "\(settings.enabled)"),
+            ("Connected mice", connectedMice.isEmpty ? "none" : connectedMice.joined(separator: ", ")),
+            ("Battery", battery.latest.map { "\($0.percent)%" } ?? "unknown"),
+            ("Active app", blocker.activeBundleID ?? "none"),
+            ("Conflicting mouse apps", conflicts.isEmpty ? "none" : conflicts.joined(separator: ", ")),
+            ("ScrollBlocker", blocker.debugSnapshot(at: MachTime.now())),
+            ("Scroll settings", "speed=\(settings.scrollSpeed)x horiz=\(settings.horizontalScrollSpeed)x accel=\(settings.scrollAcceleration) smooth=\(Int((settings.scrollSmoothing * 100).rounded()))% deadZone=\(Int(settings.deadZone))pt axisLock=\(settings.axisLock) momentum=\(settings.momentumEnabled)(\(Int((settings.momentumDecay * 100).rounded()))%)"),
+            ("Protection settings", "blockWhileClick=\(settings.blockScrollWhileClicked) preClick=\(settings.preClickScrollLock) antiJitter=\(settings.clickAntiJitter) edgeMargin=\(Int((settings.edgeRejectionMargin * 100).rounded()))%"),
+            ("Gesture settings", "tapToClick=\(settings.tapToClick) 3FingerMid=\(settings.threeFingerMiddleClick) browserGestures=\(settings.browserGesturesEnabled)"),
+            ("Grip profile", "adaptive=\(settings.gripAdaptiveEnabled) learning=\(settings.gripLearningEnabled) samples=\(grip.totalSamples) (\(grip.confidencePercent)%) tilt=\(String(format: "%+.1f°", grip.scrollTiltDegrees)) edges=L\(grip.leftEdgePercent)%/R\(grip.rightEdgePercent)% split=\(grip.rightSplitPercent)%"),
+            ("Counters", "frames=\(tapToClick.framesReceived) touches=\(tapToClick.touchesSeen) swallowed=\(tap.swallowedCount) midTaps=\(tapToClick.middleTapsPosted)"),
+        ]
+        let report = Diagnostics.shared.formattedReport(metadata: metadata)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let filename = "mosE-diagnostics-\(formatter.string(from: Date())).txt"
+
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSSavePanel()
+        panel.title = L("Export Diagnostics")
+        panel.nameFieldStringValue = filename
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try report.write(to: url, atomically: true, encoding: .utf8)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                Diagnostics.record(.system, "exported diagnostics report")
+            } catch {
+                NSSound.beep()
+            }
+        }
     }
 
     /// A new GitHub issue on the bug form, with this Mac's details filled in (see `Feedback`).

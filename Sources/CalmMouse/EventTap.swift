@@ -145,6 +145,7 @@ final class EventTap {
         }
 
         log.info("event tap started")
+        Diagnostics.record(.system, "event tap started")
         return true
     }
 
@@ -180,6 +181,7 @@ final class EventTap {
         middleClickConverted = false
         jitterFilter.reset()
         log.info("event tap stopped")
+        Diagnostics.record(.system, "event tap stopped")
     }
 
     // MARK: Event handling
@@ -190,6 +192,7 @@ final class EventTap {
             // macOS disables taps that are slow or when a secure input field is focused. Re-arm.
             if let port = tap { CGEvent.tapEnable(tap: port, enable: true) }
             log.notice("tap was disabled (\(type.rawValue)); re-enabled")
+            Diagnostics.record(.system, "event tap disabled (\(type.rawValue)); re-enabled")
             return Unmanaged.passUnretained(event)
 
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
@@ -305,6 +308,7 @@ final class EventTap {
                 event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
                 button = 2
                 log.info("three-finger physical click → middle click down")
+                Diagnostics.record(.click, "3-finger physical click -> middle down")
             } else {
                 // Safety: clear any stale conversion state if a previous leftMouseUp was missed.
                 middleClickConverted = false
@@ -342,6 +346,7 @@ final class EventTap {
         if blocker.anyButtonDown && !Self.anyPhysicalButtonPressed() {
             blocker.forceReleaseAllButtons(at: t)
             log.notice("no physical button pressed but state said otherwise — reset")
+            Diagnostics.record(.scroll, "safety valve: reset stuck button state")
         }
 
         let e = ScrollEvent(
