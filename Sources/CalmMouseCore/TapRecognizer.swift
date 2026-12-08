@@ -281,7 +281,10 @@ public final class TapRecognizer {
         if deltaMagnitude > 0 { lastAnyScroll = t }
         guard deltaMagnitude >= config.scrollActivityThreshold else { return [] }
         lastScroll = t
-        if threeFingerActive { threeFingerInvalidated = true }
+        // A 3-finger landing often emits a tiny 8–15 pt scroll jiggle; only a strong real
+        // scroll (>= 25 pt) should veto an active 3-finger tap (finger sliding is already
+        // caught by `threeFingerMaxMovement`).
+        if threeFingerActive && deltaMagnitude >= 25.0 { threeFingerInvalidated = true }
         for (id, track) in tracks where !track.isDrag { tracks[id]?.invalidated = true }
 
         // Scroll-burst drag cancellation: see scrollBurstWindow above.
@@ -462,7 +465,9 @@ public final class TapRecognizer {
         }
 
         if !threeFingerActive {
-            guard touches.count == 3, !buttonIsDown, dragIDs.isEmpty,
+            // Accept 3+ fingers so a thumb or pinky grazing the side lip while 3 fingers tap
+            // on top still triggers 100% reliably (matching physical 3-finger click's >= 3).
+            guard touches.count >= 3, !buttonIsDown, dragIDs.isEmpty,
                   t - lastButtonUp >= config.buttonCooldown,
                   t - lastThreeFingerFiredAt >= 0.25 else { return nil }
             threeFingerActive = true
@@ -475,13 +480,13 @@ public final class TapRecognizer {
             return nil
         }
 
-        // Fire as soon as any of the 3 fingers lifts (count drops below 3), so the user doesn't
-        // have to lift their resting fingers completely off the mouse to trigger middle-click.
+        // Fire as soon as any of the tracked fingers lifts (count drops below initial 3+ count),
+        // so the user doesn't have to lift resting fingers completely off the mouse.
         var remainingCount = 0
         for touch in touches where threeFingerOrigins[touch.id] != nil {
             remainingCount += 1
         }
-        if remainingCount < 3 {
+        if remainingCount < threeFingerOrigins.count {
             let valid = !threeFingerInvalidated
                 && !buttonIsDown
                 && (t - threeFingerStartTime) <= config.threeFingerMaxDuration
@@ -498,7 +503,7 @@ public final class TapRecognizer {
             return nil
         }
 
-        if buttonIsDown || touches.count > 3 || (t - threeFingerStartTime) > config.threeFingerMaxDuration {
+        if buttonIsDown || (t - threeFingerStartTime) > config.threeFingerMaxDuration {
             threeFingerInvalidated = true
         }
         for touch in touches {

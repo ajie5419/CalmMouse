@@ -85,8 +85,20 @@ final class ThreeFingerMiddleClickTests: XCTestCase {
     func testRealScrollVetoesThreeFingerTap() {
         let r = recognizer()
         XCTAssertEqual(r.handleFrame(threeFingers(), at: 1.00), [])
-        r.noteScroll(deltaMagnitude: 20, at: 1.03)
+        r.noteScroll(deltaMagnitude: 30, at: 1.03)
         XCTAssertEqual(r.handleFrame([], at: 1.08), [])
         XCTAssertEqual(r.middleTapCount, 0)
+    }
+
+    func testThreeFingerTapWorksWithSideThumbAndTinyLandingJiggle() {
+        let r = recognizer()
+        var four = threeFingers()
+        four.append(TouchSample(id: 4, x: 0.03, y: 0.45, size: 0.4)) // thumb grazing left edge
+        XCTAssertEqual(r.handleFrame(four, at: 1.00), [])
+        // Tiny 10 pt landing jiggle should NOT veto
+        r.noteScroll(deltaMagnitude: 10, at: 1.02)
+        // Lifting one finger fires middle-click immediately
+        XCTAssertEqual(r.handleFrame(Array(four.prefix(3)), at: 1.08), [.middleTap])
+        XCTAssertEqual(r.middleTapCount, 1)
     }
 }
