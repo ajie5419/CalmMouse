@@ -155,9 +155,10 @@ public final class ScrollBlocker {
     private var lockedAxis: ScrollAxis?
     private var turnCross: Double = 0
 
-    // Low-speed micro-scroll smoothing (EMA).
-    private var smoothX: Double = 0
-    private var smoothY: Double = 0
+    // Low-speed micro-scroll smoothing (velocity-domain dt-normalized One-Euro Filter).
+    private var smoothVelX: Double = 0
+    private var smoothVelY: Double = 0
+    private var smoothLastAt: TimeInterval = 0
     private var smoothInitialized = false
 
     // Lift-off rebound guard: suppresses tiny 1–3 pt opposite-sign ticks right before finger lift.
@@ -380,8 +381,13 @@ public final class ScrollBlocker {
         }
 
         if !deadZonePassed {
-            deadZoneTravel += abs(e.deltaX) + abs(e.deltaY)
-            if deadZoneTravel < config.deadZone { return .drop }
+            let step = abs(e.deltaX) + abs(e.deltaY)
+            deadZoneTravel += step
+            // Velocity-aware dead zone: a deliberate fast flick (>= 65% of deadZone and >= 5 pt
+            // in a single frame) starts immediately on frame 0 instead of eating the first frame,
+            // while slow resting-finger micro-nudges (1–3 pt) still accumulate the full dead zone.
+            let fastFlick = step >= max(config.deadZone * 0.65, 5.0)
+            if deadZoneTravel < config.deadZone && !fastFlick { return .drop }
             deadZonePassed = true
             // Apps never saw the real `began`; relabel this event so the gesture is well-formed.
             visible = .began
@@ -456,8 +462,9 @@ public final class ScrollBlocker {
         cumY = 0
         lockedAxis = nil
         turnCross = 0
-        smoothX = 0
-        smoothY = 0
+        smoothVelX = 0
+        smoothVelY = 0
+        smoothLastAt = 0
         smoothInitialized = false
         mainDirY = 0
         mainTravelY = 0
@@ -573,32 +580,38 @@ public final class ScrollBlocker {
             }
         }
 
-        // Low-speed micro-scroll smoothing (adaptive EMA: smooths slow jitter, zero lag on fast flicks).
+        // Velocity-domain dt-normalized One-Euro Filter:
+        // Smooths velocity (delta / dt) rather than raw delta, eliminating uneven Bluetooth
+        // frame-interval jitter (7–16 ms) while raising cutoff dynamically with speed so fast
+        // flicks (>= 1600 pt/s) pass through with zero phase lag.
         if config.scrollSmoothing > 0.01, e.momentum == .none,
            (e.phase == .began || e.phase == .changed) {
             if !smoothInitialized {
-                smoothX = dx
-                smoothY = dy
+                let initDt = 0.011
+                smoothVelX = dx / initDt
+                smoothVelY = dy / initDt
+                smoothLastAt = e.timestamp
                 smoothInitialized = true
             } else {
-                let magSq = dx * dx + dy * dy
-                if magSq < 324.0 { // 18^2: skip sqrt completely on fast flicks
-                    let mag = magSq.squareRoot()
-                    let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
-                    let w = min(max(config.scrollSmoothing, 0.0), 1.0) * 0.65 * speedFactor
-                    if w > 0.01 {
-                        let alpha = 1.0 - w
-                        smoothX = alpha * dx + w * smoothX
-                        smoothY = alpha * dy + w * smoothY
-                        r.overrideDeltaX = smoothX
-                        r.overrideDeltaY = smoothY
-                    } else {
-                        smoothX = dx
-                        smoothY = dy
-                    }
+                let dt = min(max(e.timestamp - smoothLastAt, 0.004), 0.05)
+                smoothLastAt = e.timestamp
+                let velX = dx / dt
+                let velY = dy / dt
+                let speed = (velX * velX + velY * velY).squareRoot()
+                if speed < 1600.0 {
+                    let strength = min(max(config.scrollSmoothing, 0.0), 1.0)
+                    let minCutoff = 16.0 - strength * 12.5 // 3.5 Hz at 100%, 11.6 Hz at 35%
+                    let beta = 0.008
+                    let fc = minCutoff + beta * speed
+                    let tau = 1.0 / (2.0 * .pi * fc)
+                    let alpha = 1.0 / (1.0 + tau / dt)
+                    smoothVelX = alpha * velX + (1.0 - alpha) * smoothVelX
+                    smoothVelY = alpha * velY + (1.0 - alpha) * smoothVelY
+                    r.overrideDeltaX = smoothVelX * dt
+                    r.overrideDeltaY = smoothVelY * dt
                 } else {
-                    smoothX = dx
-                    smoothY = dy
+                    smoothVelX = velX
+                    smoothVelY = velY
                 }
             }
         }

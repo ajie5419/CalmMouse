@@ -70,9 +70,11 @@ final class TapController {
     private var synthVelocityX: Double = 0
     private var synthCoastTimer: Timer?
     private var synthCoastVelocity: Double = 0
+    private var synthCoastLastAt: TimeInterval = 0
     private var synthCoastBegan = false
     private var synthCoastBaseTouchCount = 0
     private var synthGestureOpen = false
+    private var synthSubpixelRemX: Double = 0
     /// Tracks whether the previous Multitouch C callback was empty so idle frames skip main-queue hops.
     fileprivate var lastCallbackWasEmpty = true
 
@@ -491,22 +493,29 @@ final class TapController {
 
     private func startSyntheticCoast(initialVelocity: Double, decay: Double) {
         stopSyntheticCoast(sendEnd: false)
-        // Frame step at 60Hz; higher `decay` (0...1) means longer glide.
-        let dt = 1.0 / 60.0
-        let damping = 0.80 + min(max(decay, 0.0), 1.0) * 0.14 // 0.80...0.94 per 60Hz tick
-        synthCoastVelocity = initialVelocity * dt
+        // 120Hz ProMotion-grade coasting with true dt-based exponential decay so glide speed
+        // is rock-steady regardless of timer jitter.
+        let tick = 1.0 / 120.0
+        let lambda = 13.5 - min(max(decay, 0.0), 1.0) * 10.0 // 3.5/s (long glide) ... 13.5/s (short)
+        synthCoastVelocity = initialVelocity // pt/s
+        synthCoastLastAt = MachTime.now()
         synthCoastBegan = false
         synthCoastBaseTouchCount = lastRawTouches.count
-        let timer = Timer(timeInterval: dt, repeats: true) { [weak self] _ in
+        synthSubpixelRemX = 0
+        let timer = Timer(timeInterval: tick, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if abs(self.synthCoastVelocity) < 0.35 {
+            let now = MachTime.now()
+            let dt = min(max(now - self.synthCoastLastAt, 0.002), 0.04)
+            self.synthCoastLastAt = now
+            let stepX = self.synthCoastVelocity * dt
+            if abs(self.synthCoastVelocity) < 18.0 {
                 self.stopSyntheticCoast(sendEnd: true)
                 return
             }
             let phase: Int64 = self.synthCoastBegan ? 2 : 1
             self.synthCoastBegan = true
-            self.emitSyntheticHorizontalEvent(pointX: self.synthCoastVelocity, scrollPhase: 0, momentumPhase: phase)
-            self.synthCoastVelocity *= damping
+            self.emitSyntheticHorizontalEvent(pointX: stepX, scrollPhase: 0, momentumPhase: phase)
+            self.synthCoastVelocity *= exp(-lambda * dt)
         }
         RunLoop.main.add(timer, forMode: .common)
         synthCoastTimer = timer
@@ -516,6 +525,7 @@ final class TapController {
         guard let timer = synthCoastTimer else { return }
         timer.invalidate()
         synthCoastTimer = nil
+        synthSubpixelRemX = 0
         if sendEnd && synthCoastBegan {
             emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 0, momentumPhase: 3)
         }
@@ -524,6 +534,18 @@ final class TapController {
     }
 
     private func emitSyntheticHorizontalEvent(pointX: Double, scrollPhase: Int64, momentumPhase: Int64) {
+        let emitIntX: Int64
+        if scrollPhase == 4 || momentumPhase == 3 {
+            synthSubpixelRemX = 0
+            emitIntX = 0
+        } else if pointX != 0 {
+            let total = pointX + synthSubpixelRemX
+            let rounded = total.rounded()
+            synthSubpixelRemX = total - rounded
+            emitIntX = Int64(rounded)
+        } else {
+            emitIntX = 0
+        }
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.localEventsSuppressionInterval = 0
         guard let event = CGEvent(
@@ -540,7 +562,7 @@ final class TapController {
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
         // Line delta first (setting it overwrites point/fixed deltas), then point and fixed (point / 10).
         event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 10.0).rounded()))
-        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(pointX.rounded()))
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: emitIntX)
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX / 10.0)
         event.post(tap: .cghidEventTap)
     }

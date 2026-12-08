@@ -37,6 +37,10 @@ final class EventTap {
     private var middleClickConverted = false
     /// Absorbs tiny accidental drags right after a stiff Magic Mouse click.
     let jitterFilter = ClickJitterFilter()
+    /// Sub-pixel remainder accumulator so slow micro-scrolls and momentum tails never lose
+    /// fractional pixels to integer rounding on `PointDeltaAxis`.
+    private var subpixelRemX: Double = 0
+    private var subpixelRemY: Double = 0
 
     /// Non-nil while a synthetic drag holds the button down (value = that press's click state).
     /// macOS turns hardware motion into `leftMouseDragged` only for *physically* held buttons, so
@@ -154,6 +158,8 @@ final class EventTap {
     func ensureEnabled() {
         middleClickConverted = false
         jitterFilter.reset()
+        subpixelRemX = 0
+        subpixelRemY = 0
         if let port = tap {
             CGEvent.tapEnable(tap: port, enable: true)
         }
@@ -180,6 +186,8 @@ final class EventTap {
         movedTap = nil
         middleClickConverted = false
         jitterFilter.reset()
+        subpixelRemX = 0
+        subpixelRemY = 0
         log.info("event tap stopped")
         Diagnostics.record(.system, "event tap stopped")
     }
@@ -419,16 +427,42 @@ final class EventTap {
             lineY *= r.scaleY
             fixedY *= r.scaleY
         }
-        if r.zeroX { pointX = 0; lineX = 0; fixedX = 0 }
-        if r.zeroY { pointY = 0; lineY = 0; fixedY = 0 }
+        if r.zeroX { pointX = 0; lineX = 0; fixedX = 0; subpixelRemX = 0 }
+        if r.zeroY { pointY = 0; lineY = 0; fixedY = 0; subpixelRemY = 0 }
+        if r.phase == .ended || r.phase == .cancelled || r.momentum == .ended {
+            subpixelRemX = 0
+            subpixelRemY = 0
+        }
+
+        // Sub-pixel remainder accumulation: carries fractional point deltas across frames so
+        // slow precision scrolling (e.g. 0.4 pt/frame) and soft momentum tails glide smoothly
+        // pixel-by-pixel instead of rounding down to 0.
+        let emitPointY: Int64
+        let emitPointX: Int64
+        if pointY != 0 {
+            let totalY = pointY + subpixelRemY
+            let roundedY = totalY.rounded()
+            subpixelRemY = totalY - roundedY
+            emitPointY = Int64(roundedY)
+        } else {
+            emitPointY = 0
+        }
+        if pointX != 0 {
+            let totalX = pointX + subpixelRemX
+            let roundedX = totalX.rounded()
+            subpixelRemX = totalX - roundedX
+            emitPointX = Int64(roundedX)
+        } else {
+            emitPointX = 0
+        }
 
         // Write order matters: setting the *line* delta also overwrites the point delta (with
         // line × 8) and the fixed-point delta. Setting point or fixed-point touches only itself.
         // So line first, then point, then fixed — otherwise a swap or invert comes out 8x too big.
         event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Int64(lineY.rounded()))
         event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64(lineX.rounded()))
-        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(pointY.rounded()))
-        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(pointX.rounded()))
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: emitPointY)
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: emitPointX)
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: fixedY)
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: fixedX)
 
