@@ -337,3 +337,10 @@
 "Samples: %d (%d%%)" = "Samples: %d (%d%%)";
 "Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%" = "Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%";
 "Reset grip" = "Reset grip";
+"Basics" = "Basics";
+"Tuning" = "Tuning";
+"Gestures" = "Gestures";
+"Grip" = "Grip";
+"Glide & Speed" = "Glide & Speed";
+"Anti-drift & Protection" = "Anti-drift & Protection";
+"3D Visuals" = "3D Visuals";

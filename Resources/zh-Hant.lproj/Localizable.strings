@@ -336,3 +336,10 @@
 "Samples: %d (%d%%)" = "已學習樣本：%d 次（信心度 %d%%）";
 "Tilt %+.1f° · Edges L %d%% / R %d%% · Split %d%%" = "傾角 %+.1f° · 邊緣 左%d%%/右%d%% · 分界 %d%%";
 "Reset grip" = "重置握姿";
+"Basics" = "基礎";
+"Tuning" = "精調";
+"Gestures" = "手勢";
+"Grip" = "握姿";
+"Glide & Speed" = "滑行與速度";
+"Anti-drift & Protection" = "防誤觸與防漂移";
+"3D Visuals" = "3D 視覺化";
