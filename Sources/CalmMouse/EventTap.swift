@@ -186,6 +186,11 @@ final class EventTap {
             return Unmanaged.passUnretained(event)
 
         case .leftMouseDragged:
+            if middleClickConverted {
+                event.type = .otherMouseDragged
+                event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+                return Unmanaged.passUnretained(event)
+            }
             let loc = event.location
             if jitterFilter.shouldSwallowDrag(x: loc.x, y: loc.y, at: seconds(event)) {
                 return nil

@@ -391,7 +391,11 @@ final class TapController {
         down.setIntegerValueField(.mouseEventButtonNumber, value: 2)
         up.setIntegerValueField(.mouseEventButtonNumber, value: 2)
         down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        // Brief 12ms hold before posting up so frame-polled CAD/WebGL/3D apps reliably register
+        // the middle-click press instead of coalescing a 0ms down+up pair.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) {
+            up.post(tap: .cghidEventTap)
+        }
         middleTapsPosted += 1
         log.info("three-finger tap → middle click at \(location.x, format: .fixed(precision: 0)),\(location.y, format: .fixed(precision: 0))")
     }
