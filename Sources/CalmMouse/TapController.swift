@@ -72,6 +72,7 @@ final class TapController {
     private var synthCoastVelocity: Double = 0
     private var synthCoastBegan = false
     private var synthCoastBaseTouchCount = 0
+    private var synthGestureOpen = false
     /// Tracks whether the previous Multitouch C callback was empty so idle frames skip main-queue hops.
     fileprivate var lastCallbackWasEmpty = true
 
@@ -424,6 +425,7 @@ final class TapController {
             synthSmoothInit = true
             synthLastAt = now
             synthVelocityX = 0
+            synthGestureOpen = true
             emitSyntheticHorizontalEvent(pointX: rawX, scrollPhase: 1, momentumPhase: 0)
 
         case .changed(let dx):
@@ -453,6 +455,8 @@ final class TapController {
             emitSyntheticHorizontalEvent(pointX: outX, scrollPhase: 2, momentumPhase: 0)
 
         case .ended:
+            guard synthGestureOpen else { return }
+            synthGestureOpen = false
             emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 4, momentumPhase: 0)
             synthSmoothInit = false
             // Start gentle momentum coast if the user flicked fast enough and momentum is enabled.
@@ -513,7 +517,7 @@ final class TapController {
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
         // Line delta first (setting it overwrites point/fixed deltas), then point and fixed (point / 10).
-        event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 8.0).rounded()))
+        event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 10.0).rounded()))
         event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(pointX.rounded()))
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX / 10.0)
         event.post(tap: .cghidEventTap)

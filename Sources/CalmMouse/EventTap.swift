@@ -164,6 +164,8 @@ final class EventTap {
         }
         movedRunLoopSource = nil
         movedTap = nil
+        middleClickConverted = false
+        jitterFilter.reset()
         log.info("event tap stopped")
     }
 
@@ -283,12 +285,17 @@ final class EventTap {
         }
         guard kind == .magicMouse else { return }
         var button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
-        if isDown, event.type == .leftMouseDown, shouldConvertClickToMiddle?() == true {
-            middleClickConverted = true
-            event.type = .otherMouseDown
-            event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
-            button = 2
-            log.info("three-finger physical click → middle click down")
+        if isDown, event.type == .leftMouseDown {
+            if shouldConvertClickToMiddle?() == true {
+                middleClickConverted = true
+                event.type = .otherMouseDown
+                event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+                button = 2
+                log.info("three-finger physical click → middle click down")
+            } else {
+                // Safety: clear any stale conversion state if a previous leftMouseUp was missed.
+                middleClickConverted = false
+            }
         } else if !isDown, event.type == .leftMouseUp, middleClickConverted {
             middleClickConverted = false
             event.type = .otherMouseUp
@@ -370,10 +377,10 @@ final class EventTap {
         var fixedX = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
 
         if let ox = r.overrideDeltaX {
-            pointX = ox; fixedX = ox / 10.0; lineX = ox / 8.0
+            pointX = ox; fixedX = ox / 10.0; lineX = ox / 10.0
         }
         if let oy = r.overrideDeltaY {
-            pointY = oy; fixedY = oy / 10.0; lineY = oy / 8.0
+            pointY = oy; fixedY = oy / 10.0; lineY = oy / 10.0
         }
 
         if r.swapAxes {
