@@ -231,13 +231,15 @@ final class TapController {
                 onEdgeOnlyTouchChanged?(edge.edgeOnly)
             }
             let activeTouches = edge.touches
-            activeTouchCount = activeTouches.count
+            // Raw touch count keeps three-finger physical middle-click working even if the
+            // outer finger lands near the thin side edge.
+            activeTouchCount = touches.count
 
             if preClick.detect(activeTouches) {
                 onPreClickDetected?()
             }
-            // Feed raw touches so a resting finger near the right edge still counts as the
-            // resting anchor for two-finger horizontal scroll synthesis.
+            // Feed raw touches so multi-finger gestures (resting-finger horizontal scroll and
+            // two-finger browser tab swipes) never lose a finger that starts near the side edge.
             if let hScroll = restingHorizontalScroll.handleFrame(touches, at: t) {
                 onRestingHorizontalScroll?(hScroll)
             }
@@ -255,9 +257,11 @@ final class TapController {
             lastCursorPosition = cursor
 
             if needsCursor || recognizer.config.threeFingerMiddleClick {
-                handle(recognizer.handleFrame(activeTouches, at: t, cursorMoving: cursorMoving))
+                // Use raw touches when 3+ fingers are present so three-finger tap never loses the outer finger.
+                let tapInput = touches.count >= 3 ? touches : activeTouches
+                handle(recognizer.handleFrame(tapInput, at: t, cursorMoving: cursorMoving))
             }
-            for action in gestures.handleFrame(activeTouches, at: t) {
+            for action in gestures.handleFrame(touches, at: t) {
                 performBrowserGesture(action)
             }
             let suppressing = gestures.isTwoFingerVerticalSwiping

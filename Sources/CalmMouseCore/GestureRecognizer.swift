@@ -258,24 +258,25 @@ public final class GestureRecognizer {
         let dx0 = t0.x - o0.x, dy0 = t0.y - o0.y
         let dx1 = t1.x - o1.x, dy1 = t1.y - o1.y
 
-        // BOTH fingers must move in parallel in the same vertical direction — a resting finger
-        // nudged slightly (~0.03) while the other finger flicks vertically (0.25) has low symmetry
-        // and must stay a normal scroll with full momentum in browsers.
+        // BOTH fingers must move in the same vertical direction — a resting finger nudged
+        // slightly (~0.02-0.03) while the other finger flicks (0.25) has low symmetry (< 0.25)
+        // and stays a normal scroll, while real two-finger swipes (accounting for index/middle
+        // finger length differences) trigger reliably.
         let sameVerticalDir = (dy0 > 0 && dy1 > 0) || (dy0 < 0 && dy1 < 0)
         let absY0 = abs(dy0), absY1 = abs(dy1)
         let minVert = min(absY0, absY1)
         let maxVert = max(absY0, absY1)
-        let symmetric = maxVert > 0 && minVert >= maxVert * 0.45
+        let symmetric = maxVert > 0 && minVert >= maxVert * 0.28
         let avgDx = (dx0 + dx1) * 0.5
         let avgDy = (dy0 + dy1) * 0.5
         let verticallyDominant = abs(avgDy) >= abs(avgDx) * 1.15
 
-        isTwoFingerVerticalSwiping = sameVerticalDir && symmetric && minVert >= 0.045 && verticallyDominant && !buttonIsDown
+        isTwoFingerVerticalSwiping = sameVerticalDir && symmetric && minVert >= 0.035 && verticallyDominant && !buttonIsDown
 
         guard !twoSwipeFired, !buttonIsDown, t >= cooldownUntil,
               (t - twoSwipeStartTime) <= config.twoFingerSwipeMaxDuration else { return nil }
 
-        guard sameVerticalDir, symmetric, minVert >= 0.055,
+        guard sameVerticalDir, symmetric, minVert >= 0.038,
               abs(avgDy) >= config.twoFingerSwipeThreshold,
               verticallyDominant else { return nil }
 
