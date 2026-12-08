@@ -493,10 +493,11 @@ public final class ScrollBlocker {
             r.addModifiers = .control
         }
 
-        // Learned wrist tilt compensation (uses precomputed trig — zero sin/cos on the hot path).
+        // Learned wrist tilt compensation (applies to both active scroll and momentum so the
+        // coasting tail never drifts sideways when axis lock is off).
         var dx = e.deltaX
         var dy = e.deltaY
-        if hasTilt, e.momentum == .none, (dx != 0 || dy != 0) {
+        if hasTilt, (dx != 0 || dy != 0) {
             let rotX = dx * tiltCos + dy * tiltSin
             let rotY = -dx * tiltSin + dy * tiltCos
             dx = rotX

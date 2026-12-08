@@ -442,6 +442,9 @@ final class TapController {
             let instVel = outX / dt
             synthVelocityX = synthVelocityX * 0.55 + instVel * 0.45
             if abs(outX) < 0.05 { return }
+            if abs(outX) >= 2.0 {
+                scrollActivity(deltaMagnitude: abs(outX), at: now)
+            }
             emitSyntheticHorizontalEvent(pointX: outX, scrollPhase: 2, momentumPhase: 0)
 
         case .ended:
