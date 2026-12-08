@@ -37,11 +37,23 @@ final class ThreeFingerMiddleClickTests: XCTestCase {
         let r = recognizer(tapToClick: true, middleClick: true)
         let f = threeFingers()
         XCTAssertEqual(r.handleFrame(f, at: 1.00), [])
-        // Lift fingers one by one across consecutive frames
-        XCTAssertEqual(r.handleFrame([f[0], f[1]], at: 1.04), [])
+        // Lifting the first finger fires middleTap immediately; remaining lifts do not fire again
+        XCTAssertEqual(r.handleFrame([f[0], f[1]], at: 1.04), [.middleTap])
         XCTAssertEqual(r.handleFrame([f[0]], at: 1.07), [])
-        XCTAssertEqual(r.handleFrame([], at: 1.10), [.middleTap])
+        XCTAssertEqual(r.handleFrame([], at: 1.10), [])
         XCTAssertEqual(r.tapCount, 0)
+        XCTAssertEqual(r.middleTapCount, 1)
+    }
+
+    func testThreeFingerTapWorksWhenTwoFingersWereAlreadyResting() {
+        let r = recognizer(tapToClick: false, middleClick: true)
+        let f = threeFingers()
+        // Two fingers rest on the mouse for 3 seconds
+        XCTAssertEqual(r.handleFrame([f[0], f[1]], at: 1.00), [])
+        XCTAssertEqual(r.handleFrame([f[0], f[1]], at: 4.00), [])
+        // Third finger taps down and lifts back to resting 2-finger grip
+        XCTAssertEqual(r.handleFrame(f, at: 4.10), [])
+        XCTAssertEqual(r.handleFrame([f[0], f[1]], at: 4.18), [.middleTap])
         XCTAssertEqual(r.middleTapCount, 1)
     }
 

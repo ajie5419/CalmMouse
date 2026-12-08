@@ -214,6 +214,7 @@ public final class TapRecognizer {
     private var threeFingerStartTime: TimeInterval = 0
     private var threeFingerOrigins: [Int: (x: Double, y: Double)] = [:]
     private var threeFingerInvalidated = false
+    private var lastThreeFingerFiredAt: TimeInterval = -.infinity
     /// Where/when the last accepted tap happened — the anchor for tap-and-drag.
     private var lastTapAt: TimeInterval = -.infinity
     private var lastTapX: Double = 0
@@ -450,47 +451,48 @@ public final class TapRecognizer {
         return events
     }
 
-    /// Tracks a three-finger tap for middle-click. Fires `.middleTap` once all three fingers lift
-    /// cleanly within `threeFingerMaxDuration` and `threeFingerMaxMovement`.
+    /// Tracks a three-finger tap for middle-click. Works both for fresh 3-finger taps AND when
+    /// 1–2 fingers are already resting on the mouse and the 3rd finger taps down and lifts.
     private func updateThreeFingerTap(_ touches: [TouchSample], at t: TimeInterval) -> TapEvent? {
         guard config.threeFingerMiddleClick else {
             threeFingerActive = false
-            threeFingerOrigins.removeAll()
+            threeFingerOrigins.removeAll(keepingCapacity: true)
             threeFingerInvalidated = false
             return nil
         }
 
         if !threeFingerActive {
             guard touches.count == 3, !buttonIsDown, dragIDs.isEmpty,
-                  t - lastButtonUp >= config.buttonCooldown else { return nil }
-            var earliestStart = t
-            for touch in touches {
-                if let existing = tracks[touch.id] {
-                    if t - existing.startTime > config.threeFingerLandingWindow { return nil }
-                    if existing.maxMovement > config.threeFingerMaxMovement { return nil }
-                    earliestStart = min(earliestStart, existing.startTime)
-                }
-            }
+                  t - lastButtonUp >= config.buttonCooldown,
+                  t - lastThreeFingerFiredAt >= 0.25 else { return nil }
             threeFingerActive = true
-            threeFingerStartTime = earliestStart
+            // Start the tap clock when the 3rd finger actually lands (not when a resting finger
+            // landed seconds earlier), so resting-hand + 3rd-finger tap works 100% reliably.
+            threeFingerStartTime = t
             threeFingerInvalidated = false
             threeFingerOrigins = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, ($0.x, $0.y)) })
             for touch in touches { tracks[touch.id]?.invalidated = true }
             return nil
         }
 
-        let remainingOriginTouches = touches.filter { threeFingerOrigins[$0.id] != nil }
-        if remainingOriginTouches.isEmpty {
+        // Fire as soon as any of the 3 fingers lifts (count drops below 3), so the user doesn't
+        // have to lift their resting fingers completely off the mouse to trigger middle-click.
+        var remainingCount = 0
+        for touch in touches where threeFingerOrigins[touch.id] != nil {
+            remainingCount += 1
+        }
+        if remainingCount < 3 {
             let valid = !threeFingerInvalidated
                 && !buttonIsDown
                 && (t - threeFingerStartTime) <= config.threeFingerMaxDuration
                 && (t - lastButtonUp) >= config.buttonCooldown
             threeFingerActive = false
-            threeFingerOrigins.removeAll()
+            threeFingerOrigins.removeAll(keepingCapacity: true)
             threeFingerInvalidated = false
             if valid {
                 middleTapCount += 1
                 lastTapAt = -.infinity
+                lastThreeFingerFiredAt = t
                 return .middleTap
             }
             return nil
@@ -503,7 +505,7 @@ public final class TapRecognizer {
             if let origin = threeFingerOrigins[touch.id] {
                 let dx = touch.x - origin.x
                 let dy = touch.y - origin.y
-                if (dx * dx + dy * dy).squareRoot() > config.threeFingerMaxMovement {
+                if dx * dx + dy * dy > config.threeFingerMaxMovement * config.threeFingerMaxMovement {
                     threeFingerInvalidated = true
                 }
             }

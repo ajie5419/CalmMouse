@@ -257,8 +257,9 @@ final class TapController {
             lastCursorPosition = cursor
 
             if needsCursor || recognizer.config.threeFingerMiddleClick {
-                // Use raw touches when 3+ fingers are present so three-finger tap never loses the outer finger.
-                let tapInput = touches.count >= 3 ? touches : activeTouches
+                // Use raw touches whenever 3+ fingers are present or single-finger tap-to-click
+                // is off, so three-finger tap never loses an outer finger to edge rejection.
+                let tapInput = (!recognizer.config.enabled || touches.count >= 3) ? touches : activeTouches
                 handle(recognizer.handleFrame(tapInput, at: t, cursorMoving: cursorMoving))
             }
             for action in gestures.handleFrame(touches, at: t) {
