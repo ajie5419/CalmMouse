@@ -60,7 +60,7 @@ final class PrecisionFilterTests: XCTestCase {
             TouchSample(id: 2, x: 0.722, y: 0.621),
         ], at: 1.01)
         guard case .began(let d1) = began else { return XCTFail("expected .began, got \(String(describing: began))") }
-        XCTAssertEqual(d1, 0.04, accuracy: 0.001)
+        XCTAssertEqual(d1, 0.04 * 0.65, accuracy: 0.001)
 
         // Continues swiping right
         let changed = h.handleFrame([

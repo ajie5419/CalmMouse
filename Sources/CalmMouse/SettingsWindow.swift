@@ -869,6 +869,9 @@ private struct MagicMouseForm: View {
                 SliderRow("Low-speed smoothing", value: $settings.scrollSmoothing, in: 0.0...1.0, step: 0.05,
                           reading: settings.scrollSmoothing <= 0.01 ? L("Off") : "\(Int((settings.scrollSmoothing * 100).rounded()))%")
             }
+            ExplainedRow(caption: L("Splits uneven Bluetooth scroll packets\ninto steady 120Hz ProMotion cadence.")) {
+                Toggle("120Hz ProMotion resampling", isOn: $settings.proMotion120HzResampling)
+            }
         }
 
         if TapController.isSupported {

@@ -347,3 +347,5 @@
 "Diagnostics" = "Diagnostics";
 "Export Diagnostics…" = "Export Diagnostics…";
 "Export Diagnostics" = "Export Diagnostics";
+"120Hz ProMotion resampling" = "120Hz ProMotion resampling";
+"Splits uneven Bluetooth scroll packets\ninto steady 120Hz ProMotion cadence." = "Splits uneven Bluetooth scroll packets\ninto steady 120Hz ProMotion cadence.";

@@ -27,6 +27,7 @@ final class Settings: ObservableObject {
         static let horizontalScrollSpeed = "horizontalScrollSpeed"
         static let scrollAcceleration = "scrollAcceleration"
         static let scrollSmoothing = "scrollSmoothing"
+        static let proMotion120HzResampling = "proMotion120HzResampling"
         static let edgeRejectionMargin = "edgeRejectionMargin"
         static let gripAdaptiveEnabled = "gripAdaptiveEnabled"
         static let gripLearningEnabled = "gripLearningEnabled"
@@ -136,6 +137,7 @@ final class Settings: ObservableObject {
     @Published var horizontalScrollSpeed: Double { didSet { d.set(horizontalScrollSpeed, forKey: Key.horizontalScrollSpeed); changed() } }
     @Published var scrollAcceleration: Double { didSet { d.set(scrollAcceleration, forKey: Key.scrollAcceleration); changed() } }
     @Published var scrollSmoothing: Double { didSet { d.set(scrollSmoothing, forKey: Key.scrollSmoothing); changed() } }
+    @Published var proMotion120HzResampling: Bool { didSet { d.set(proMotion120HzResampling, forKey: Key.proMotion120HzResampling); changed() } }
     @Published var edgeRejectionMargin: Double { didSet { d.set(edgeRejectionMargin, forKey: Key.edgeRejectionMargin); changed() } }
     @Published var gripAdaptiveEnabled: Bool { didSet { d.set(gripAdaptiveEnabled, forKey: Key.gripAdaptiveEnabled); changed() } }
     @Published var gripLearningEnabled: Bool { didSet { d.set(gripLearningEnabled, forKey: Key.gripLearningEnabled); changed() } }
@@ -193,6 +195,7 @@ final class Settings: ObservableObject {
             Key.horizontalScrollSpeed: 1.0,
             Key.scrollAcceleration: 1.0,
             Key.scrollSmoothing: 0.35,
+            Key.proMotion120HzResampling: true,
             Key.edgeRejectionMargin: 0.06,
             Key.gripAdaptiveEnabled: true,
             Key.gripLearningEnabled: true,
@@ -238,6 +241,7 @@ final class Settings: ObservableObject {
         horizontalScrollSpeed = d.double(forKey: Key.horizontalScrollSpeed)
         scrollAcceleration = d.double(forKey: Key.scrollAcceleration)
         scrollSmoothing = d.double(forKey: Key.scrollSmoothing)
+        proMotion120HzResampling = d.bool(forKey: Key.proMotion120HzResampling)
         edgeRejectionMargin = d.double(forKey: Key.edgeRejectionMargin)
         gripAdaptiveEnabled = d.bool(forKey: Key.gripAdaptiveEnabled)
         gripLearningEnabled = d.bool(forKey: Key.gripLearningEnabled)

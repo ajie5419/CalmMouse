@@ -346,3 +346,5 @@
 "Diagnostics" = "診斷日誌";
 "Export Diagnostics…" = "匯出診斷報告…";
 "Export Diagnostics" = "匯出診斷報告";
+"120Hz ProMotion resampling" = "120Hz 高刷幀節奏重採樣";
+"Splits uneven Bluetooth scroll packets\ninto steady 120Hz ProMotion cadence." = "將不均勻的藍牙捲動幀均勻拆分，\n在高刷螢幕上輸出 120Hz 順滑節奏。";

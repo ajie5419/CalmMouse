@@ -98,6 +98,8 @@ final class TapController {
     var onEdgeOnlyTouchChanged: ((Bool) -> Void)?
     /// Fired on every raw Multitouch frame so GripProfileStore can learn the user's grip.
     var onRawTouchFrame: (([TouchSample], TimeInterval) -> Void)?
+    /// Fired whenever the raw touch count changes (used to keep EventTap's 3-finger click flag atomic).
+    var onActiveTouchCountChanged: ((Int) -> Void)?
     private var lastTwoFingerSwipeSuppress = false
     private var lastEdgeOnly = false
     var isListening: Bool { !devices.isEmpty }
@@ -256,7 +258,10 @@ final class TapController {
             let activeTouches = edge.touches
             // Raw touch count keeps three-finger physical middle-click working even if the
             // outer finger lands near the thin side edge.
-            activeTouchCount = touches.count
+            if touches.count != activeTouchCount {
+                activeTouchCount = touches.count
+                onActiveTouchCountChanged?(activeTouchCount)
+            }
 
             if preClick.detect(activeTouches) {
                 onPreClickDetected?()
@@ -425,8 +430,9 @@ final class TapController {
     }
 
     /// Synthesizes a smooth continuous horizontal scroll event (with adaptive low-speed
-    /// smoothing and gentle momentum coast) when one finger rests while another swipes.
+    /// smoothing, acceleration curve, and 120Hz momentum coast) when one finger rests while another swipes.
     func postSyntheticHorizontalScroll(_ output: RestingHorizontalScrollOutput, scale: Double,
+                                       acceleration: Double = 1.0,
                                        reverse: Bool, smoothing: Double = 0.0,
                                        momentumDecay: Double = 0.0) {
         let now = MachTime.now()
@@ -440,10 +446,19 @@ final class TapController {
         let sign: Double = (cachedNaturalScroll ? 1.0 : -1.0) * (reverse ? -1.0 : 1.0)
         let pointsPerUnit = 520.0
 
+        @inline(__always)
+        func applyAccel(_ raw: Double) -> Double {
+            guard abs(acceleration - 1.0) > 1e-6 else { return raw }
+            let mag = abs(raw)
+            guard mag > 0 else { return raw }
+            let factor = min(max(pow(max(mag, 0.5) / 10.0, acceleration - 1.0), 0.25), 4.0)
+            return raw * factor
+        }
+
         switch output {
         case .began(let dx):
             stopSyntheticCoast(sendEnd: true)
-            let rawX = dx * pointsPerUnit * scale * sign
+            let rawX = applyAccel(dx * pointsPerUnit * scale * sign)
             synthSmoothX = rawX
             synthSmoothInit = true
             synthLastAt = now
@@ -453,7 +468,7 @@ final class TapController {
             emitSyntheticHorizontalEvent(pointX: rawX, scrollPhase: 1, momentumPhase: 0)
 
         case .changed(let dx):
-            let rawX = dx * pointsPerUnit * scale * sign
+            let rawX = applyAccel(dx * pointsPerUnit * scale * sign)
             let dt = max(now - synthLastAt, 0.004)
             synthLastAt = now
 

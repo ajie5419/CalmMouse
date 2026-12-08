@@ -188,12 +188,14 @@ public final class RestingFingerHorizontalScroll {
         if matches(mDx: dx0, mDy: dy0, resterDist: dist1) {
             active = true
             movingIsFirst = true
-            return .began(deltaX: step0X)
+            // Carry 65% of the pre-threshold displacement so horizontal start feels instant
+            // instead of swallowing the first ~11 pt of travel.
+            return .began(deltaX: dx0 * 0.65)
         }
         if matches(mDx: dx1, mDy: dy1, resterDist: dist0) {
             active = true
             movingIsFirst = false
-            return .began(deltaX: step1X)
+            return .began(deltaX: dx1 * 0.65)
         }
 
         return nil

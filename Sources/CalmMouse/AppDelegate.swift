@@ -51,42 +51,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         tap.onMagicScroll = { [weak self] magnitude, t in self?.tapToClick.scrollActivity(deltaMagnitude: magnitude, at: t) }
         tap.onMagicHorizontalScroll = { [weak self] t in self?.tapToClick.noteNativeHorizontalScroll(at: t) }
-        tap.shouldConvertClickToMiddle = { [weak self] in
-            guard let self else { return false }
-            return self.settings.threeFingerMiddleClick && self.tapToClick.activeTouchCount >= 3
+        tapToClick.onActiveTouchCountChanged = { [weak self] count in
+            guard let self else { return }
+            self.tap.isThreeFingerMiddleReady = self.settings.threeFingerMiddleClick && count >= 3
         }
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
         tapToClick.onTwoFingerSwipeSuppressChanged = { [weak self] swiping in
             self?.updateMultiFingerScrollSuppression(swiping: swiping)
         }
         tapToClick.onBrowserGestureFired = { [weak self] in
-            self?.blocker.suppressExternally(until: MachTime.now() + 0.30)
+            self?.tap.withBlocker { $0.suppressExternally(until: MachTime.now() + 0.30) }
         }
         tapToClick.onPreClickDetected = { [weak self] in
             guard let self, self.settings.enabled, self.settings.preClickScrollLock else { return }
-            self.blocker.suppressPreClick(until: MachTime.now() + 0.09)
+            self.tap.withBlocker { $0.suppressPreClick(until: MachTime.now() + 0.09) }
         }
         tapToClick.onRestingHorizontalScroll = { [weak self] output in
             guard let self, self.settings.enabled else { return }
-            let cfg = self.blocker.config
+            let (cfg, isBlocked) = self.tap.withBlocker { ($0.config, $0.isBlocking(at: MachTime.now())) }
             guard !cfg.disableScrollEntirely, !cfg.blockHorizontalScroll else { return }
             let momentum = cfg.momentumEnabled ? cfg.momentumDecay : 0.0
             if case .ended = output {
                 self.tapToClick.postSyntheticHorizontalScroll(
-                    output, scale: 1.0, reverse: cfg.reverseMagicMouseScroll,
+                    output, scale: 1.0, acceleration: cfg.scrollAcceleration,
+                    reverse: cfg.reverseMagicMouseScroll,
                     smoothing: cfg.scrollSmoothing, momentumDecay: momentum
                 )
                 return
             }
-            guard !self.blocker.isBlocking(at: MachTime.now()) else { return }
+            guard !isBlocked else { return }
             let scale = cfg.scrollSpeed * cfg.horizontalScrollSpeed
             self.tapToClick.postSyntheticHorizontalScroll(
-                output, scale: scale, reverse: cfg.reverseMagicMouseScroll,
+                output, scale: scale, acceleration: cfg.scrollAcceleration,
+                reverse: cfg.reverseMagicMouseScroll,
                 smoothing: cfg.scrollSmoothing, momentumDecay: momentum
             )
         }
         tapToClick.onEdgeOnlyTouchChanged = { [weak self] edgeOnly in
-            self?.blocker.edgeSuppressActive = edgeOnly
+            self?.tap.withBlocker { $0.edgeSuppressActive = edgeOnly }
         }
         tapToClick.onRawTouchFrame = { [weak self] touches, t in
             guard let self else { return }
@@ -222,9 +224,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tap.start()
         } else {
             tap.stop()
-            blocker.forceReleaseAllButtons(at: MachTime.now())
-            blocker.edgeSuppressActive = false
-            blocker.externalSuppressActive = false
+            tap.withBlocker { b in
+                b.forceReleaseAllButtons(at: MachTime.now())
+                b.edgeSuppressActive = false
+                b.externalSuppressActive = false
+            }
         }
         // Posting the synthetic clicks needs the same Accessibility grant as the event tap,
         // so tap-to-click rides the same lifecycle.
@@ -277,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tapToClick.preClick.minPressSize = 0.85
             tapToClick.preClick.sizeJumpThreshold = 0.22
         }
-        blocker.rules = rules
+        tap.withBlocker { $0.rules = rules }
         tapRecognizer.config = tc
         grip.refreshPublished(baseEdgeMargin: settings.edgeRejectionMargin)
     }
@@ -286,10 +290,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyGripParameters()
         tapToClick.gestures.config = settings.gestureConfig
         tapToClick.preClick.enabled = settings.preClickScrollLock
-        tap.jitterFilter.enabled = settings.clickAntiJitter
-        tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
-        tap.mouseType = settings.mouseType
-        tap.devices = settings.index
+        tap.withStateLock {
+            tap.jitterFilter.enabled = settings.clickAntiJitter
+            tap.proMotion120HzResampling = settings.proMotion120HzResampling
+            tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
+            tap.mouseType = settings.mouseType
+            tap.devices = settings.index
+        }
+        tap.isThreeFingerMiddleReady = settings.threeFingerMiddleClick && tapToClick.activeTouchCount >= 3
         applyPointerSpeeds(enabled: settings.enabled)
         battery.enabled = settings.batteryWarningEnabled
         battery.threshold = settings.batteryWarningThreshold
@@ -305,9 +313,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func systemDidWake() {
         Diagnostics.record(.system, "system wake / unlock recovery")
-        blocker.forceReleaseAllButtons(at: MachTime.now())
-        blocker.edgeSuppressActive = false
-        blocker.externalSuppressActive = false
+        tap.withBlocker { b in
+            b.forceReleaseAllButtons(at: MachTime.now())
+            b.edgeSuppressActive = false
+            b.externalSuppressActive = false
+        }
         guard settings.enabled, AXIsProcessTrusted() else { return }
         tap.ensureEnabled()
         tapToClick.reattachAfterWake()
@@ -325,10 +335,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateActiveApp() {
         let app = NSWorkspace.shared.frontmostApplication
         let bid = app?.bundleIdentifier
-        if bid != blocker.activeBundleID {
+        let changed = tap.withBlocker { b -> Bool in
+            let diff = bid != b.activeBundleID
+            b.setActiveApp(bundleID: bid)
+            return diff
+        }
+        if changed {
             Diagnostics.record(.system, "active app -> \(bid ?? "unknown")")
         }
-        blocker.setActiveApp(bundleID: bid)
         updateMultiFingerScrollSuppression(swiping: tapToClick.gestures.isTwoFingerVerticalSwiping)
         refreshStatusIcon()
     }
@@ -338,8 +352,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateMultiFingerScrollSuppression(swiping: Bool) {
         let gc = settings.gestureConfig
         let wantsVerticalSwipe = gc.enabled && (gc.twoFingerSwipeUp != .none || gc.twoFingerSwipeDown != .none)
-        let appMatches = !gc.browsersOnly || BrowserApps.isBrowser(blocker.activeBundleID)
-        blocker.externalSuppressActive = settings.enabled && wantsVerticalSwipe && appMatches && swiping
+        tap.withBlocker { b in
+            let appMatches = !gc.browsersOnly || BrowserApps.isBrowser(b.activeBundleID)
+            b.externalSuppressActive = settings.enabled && wantsVerticalSwipe && appMatches && swiping
+        }
     }
 
     @objc private func statusRequested() { writeStatusFile() }
