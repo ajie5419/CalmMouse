@@ -160,6 +160,11 @@ public final class ScrollBlocker {
     private var smoothY: Double = 0
     private var smoothInitialized = false
 
+    // Lift-off rebound guard: suppresses tiny 1–3 pt opposite-sign ticks right before finger lift.
+    private var mainDirY: Int = 0
+    private var mainTravelY: Double = 0
+    private var reboundAccumY: Double = 0
+
     // Precomputed wrist-tilt trig (updated only when config changes, never per-event).
     private var hasTilt = false
     private var tiltCos: Double = 1.0
@@ -451,6 +456,9 @@ public final class ScrollBlocker {
         smoothX = 0
         smoothY = 0
         smoothInitialized = false
+        mainDirY = 0
+        mainTravelY = 0
+        reboundAccumY = 0
     }
 
     /// A click arrived mid-gesture. If apps have seen the gesture, hand them a clean ending
@@ -517,6 +525,28 @@ public final class ScrollBlocker {
         }
         r.scaleY = scale
         r.scaleX = scale * config.horizontalScrollSpeed
+
+        // Lift-off rebound guard: Magic Mouse fingertip roll-off often emits a tiny 1–3 pt
+        // opposite-sign delta right before `.ended`. Suppress it without delaying real reversals.
+        if e.momentum == .none, (e.phase == .began || e.phase == .changed), dy != 0 {
+            let sign = dy > 0 ? 1 : -1
+            if mainDirY == 0 {
+                mainTravelY += abs(dy)
+                if mainTravelY >= 15.0 { mainDirY = sign }
+            } else if sign == mainDirY {
+                mainTravelY += abs(dy)
+                reboundAccumY = 0
+            } else if abs(dy) <= 3.0 && (reboundAccumY + abs(dy)) <= 5.0 {
+                reboundAccumY += abs(dy)
+                r.zeroY = true
+                dy = 0
+            } else {
+                // Deliberate direction reversal -> follow immediately.
+                mainDirY = sign
+                mainTravelY = abs(dy)
+                reboundAccumY = 0
+            }
+        }
 
         // Low-speed micro-scroll smoothing (adaptive EMA: smooths slow jitter, zero lag on fast flicks).
         if config.scrollSmoothing > 0.01, e.momentum == .none,

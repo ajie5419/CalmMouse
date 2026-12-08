@@ -512,10 +512,10 @@ final class TapController {
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
-        // Line delta first (setting it overwrites point/fixed deltas), then point and fixed.
+        // Line delta first (setting it overwrites point/fixed deltas), then point and fixed (point / 10).
         event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 8.0).rounded()))
         event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(pointX.rounded()))
-        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX)
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX / 10.0)
         event.post(tap: .cghidEventTap)
     }
 

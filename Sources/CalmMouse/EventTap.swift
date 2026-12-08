@@ -370,10 +370,10 @@ final class EventTap {
         var fixedX = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
 
         if let ox = r.overrideDeltaX {
-            pointX = ox; fixedX = ox; lineX = ox / 8.0
+            pointX = ox; fixedX = ox / 10.0; lineX = ox / 8.0
         }
         if let oy = r.overrideDeltaY {
-            pointY = oy; fixedY = oy; lineY = oy / 8.0
+            pointY = oy; fixedY = oy / 10.0; lineY = oy / 8.0
         }
 
         if r.swapAxes {

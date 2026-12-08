@@ -209,4 +209,20 @@ final class PrecisionFilterTests: XCTestCase {
         // But a brand-new accidental edge-only scroll gesture IS still blocked
         XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 1.00, phase: .began, deltaY: -4)), .drop)
     }
+
+    func testLiftOffReboundGuardSuppressesTinyReverseTickAndAllowsRealReversal() {
+        let b = ScrollBlocker()
+        // Scroll downward past 15 pt
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.00, phase: .began, deltaY: -10)), .pass)
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.01, phase: .changed, deltaY: -10)), .pass)
+
+        // Tiny +2 pt opposite-sign lift-off tick -> zeroed out
+        guard case .rewrite(let r) = b.handleScroll(ScrollEvent(timestamp: 0.02, phase: .changed, deltaY: 2)) else {
+            return XCTFail("expected lift-off rebound to be zeroed")
+        }
+        XCTAssertTrue(r.zeroY)
+
+        // Deliberate +8 pt reversal -> passes through immediately
+        XCTAssertEqual(b.handleScroll(ScrollEvent(timestamp: 0.03, phase: .changed, deltaY: 8)), .pass)
+    }
 }
