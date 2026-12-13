@@ -54,6 +54,9 @@ final class Settings: ObservableObject {
         static let rememberedMouseKinds = "rememberedMouseKinds"
         static let magicMouseTrackingSpeed = "magicMouseTrackingSpeed"
         static let disableMagicMouseAcceleration = "disableMagicMouseAcceleration"
+        static let magicMouseAcceleration = "magicMouseAcceleration"
+        static let preClickPointerFreeze = "preClickPointerFreeze"
+        static let stopMomentumOnTouch = "stopMomentumOnTouch"
         static let liveTouchOverlay = "liveTouchOverlay"
         static let browserGesturesEnabled = "browserGesturesEnabled"
         static let browserGesturesBrowsersOnly = "browserGesturesBrowsersOnly"
@@ -171,6 +174,9 @@ final class Settings: ObservableObject {
     // slider has been moved the key is absent, and mosE leaves that mouse's speed alone.
     @Published var magicMouseTrackingSpeed: Double { didSet { d.set(magicMouseTrackingSpeed, forKey: Key.magicMouseTrackingSpeed); changed() } }
     @Published var disableMagicMouseAcceleration: Bool { didSet { d.set(disableMagicMouseAcceleration, forKey: Key.disableMagicMouseAcceleration); changed() } }
+    @Published var magicMouseAcceleration: Double { didSet { d.set(magicMouseAcceleration, forKey: Key.magicMouseAcceleration); changed() } }
+    @Published var preClickPointerFreeze: Bool { didSet { d.set(preClickPointerFreeze, forKey: Key.preClickPointerFreeze); changed() } }
+    @Published var stopMomentumOnTouch: Bool { didSet { d.set(stopMomentumOnTouch, forKey: Key.stopMomentumOnTouch); changed() } }
     @Published var liveTouchOverlay: Bool { didSet { d.set(liveTouchOverlay, forKey: Key.liveTouchOverlay); changed() } }
     @Published var browserGesturesEnabled: Bool { didSet { d.set(browserGesturesEnabled, forKey: Key.browserGesturesEnabled); changed() } }
     @Published var browserGesturesBrowsersOnly: Bool { didSet { d.set(browserGesturesBrowsersOnly, forKey: Key.browserGesturesBrowsersOnly); changed() } }
@@ -179,6 +185,8 @@ final class Settings: ObservableObject {
     @Published var twoFingerSwipeDownAction: BrowserGestureAction { didSet { d.set(twoFingerSwipeDownAction.rawValue, forKey: Key.twoFingerSwipeDownAction); changed() } }
     /// nil until the user has chosen a speed for the Magic Mouse.
     var chosenMagicMouseTrackingSpeed: Double? { d.object(forKey: Key.magicMouseTrackingSpeed) == nil ? nil : magicMouseTrackingSpeed }
+    /// nil until the user has chosen a custom acceleration strength.
+    var chosenMagicMouseAcceleration: Double? { d.object(forKey: Key.magicMouseAcceleration) == nil ? nil : magicMouseAcceleration }
 
     private init() {
         Settings.migrateFromGodmouseIfNeeded(d)
@@ -221,6 +229,8 @@ final class Settings: ObservableObject {
             Key.mouseType: MouseTypeSetting.automatic.rawValue,
             Key.reverseMagicMouseScroll: false,
             Key.disableMagicMouseAcceleration: false,
+            Key.preClickPointerFreeze: true,
+            Key.stopMomentumOnTouch: true,
             Key.liveTouchOverlay: true,
             Key.browserGesturesEnabled: true,
             Key.browserGesturesBrowsersOnly: true,
@@ -268,6 +278,9 @@ final class Settings: ObservableObject {
         selectedDeviceKey = d.string(forKey: Key.selectedDeviceKey)
         magicMouseTrackingSpeed = d.double(forKey: Key.magicMouseTrackingSpeed)
         disableMagicMouseAcceleration = d.bool(forKey: Key.disableMagicMouseAcceleration)
+        magicMouseAcceleration = d.object(forKey: Key.magicMouseAcceleration) != nil ? d.double(forKey: Key.magicMouseAcceleration) : 0.875
+        preClickPointerFreeze = d.bool(forKey: Key.preClickPointerFreeze)
+        stopMomentumOnTouch = d.bool(forKey: Key.stopMomentumOnTouch)
         liveTouchOverlay = d.bool(forKey: Key.liveTouchOverlay)
         browserGesturesEnabled = d.bool(forKey: Key.browserGesturesEnabled)
         browserGesturesBrowsersOnly = d.bool(forKey: Key.browserGesturesBrowsersOnly)

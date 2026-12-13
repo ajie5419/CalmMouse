@@ -269,7 +269,7 @@ public final class EdgeRejectionFilter {
         }
 
         let rightBound = 1.0 - rightMargin
-        let promoteDistSq = 0.035 * 0.035
+        let promoteDistSq = 0.030 * 0.030
         for touch in touches {
             if !seenIDs.contains(touch.id) {
                 seenIDs.append(touch.id)
@@ -277,13 +277,15 @@ public final class EdgeRejectionFilter {
                     rejected.append(RejectedEntry(id: touch.id, originX: touch.x, originY: touch.y))
                 }
             } else if !rejected.isEmpty {
-                // Promote a deliberately sliding finger out of edge rejection.
+                // Promote a deliberately sliding finger out of edge rejection immediately
+                // (horizontal swipes starting near the side edge promote even faster at 0.012
+                // so browser Back/Forward gestures never get swallowed).
                 var idx = rejected.count - 1
                 while idx >= 0 {
                     if rejected[idx].id == touch.id {
                         let dx = touch.x - rejected[idx].originX
                         let dy = touch.y - rejected[idx].originY
-                        if dx * dx + dy * dy >= promoteDistSq {
+                        if abs(dx) >= 0.012 || (dx * dx + dy * dy) >= promoteDistSq {
                             rejected.remove(at: idx)
                         }
                         break

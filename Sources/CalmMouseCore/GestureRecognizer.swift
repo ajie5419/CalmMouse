@@ -75,10 +75,12 @@ public struct GestureConfig: Equatable, Sendable {
     public var twoFingerSwipeUp: BrowserGestureAction = .previousTab
     public var twoFingerSwipeDown: BrowserGestureAction = .nextTab
 
-    // Tunables
-    public var twoFingerTapMaxDuration: TimeInterval = 0.32
-    public var twoFingerTapMaxMovement: Double = 0.10
-    public var twoFingerDoubleTapWindow: TimeInterval = 0.50
+    // Tunables (balanced: rejects capacitive flickers & resting-finger rests while keeping intentional double-taps reliable)
+    public var twoFingerTapMaxDuration: TimeInterval = 0.25
+    public var twoFingerTapMaxMovement: Double = 0.07
+    public var twoFingerDoubleTapWindow: TimeInterval = 0.45
+    public var twoFingerDoubleTapMaxCentroidDistance: Double = 0.16
+    public var scrollCooldown: TimeInterval = 0.22
     public var twoFingerSwipeThreshold: Double = 0.10
     public var twoFingerSwipeMaxDuration: TimeInterval = 0.65
     public var cooldown: TimeInterval = 0.30
@@ -103,6 +105,7 @@ public final class GestureRecognizer {
 
     private var buttonIsDown = false
     private var lastButtonUp: TimeInterval = -.infinity
+    private var lastScrollAt: TimeInterval = -.infinity
     private var cooldownUntil: TimeInterval = -.infinity
 
     // Two-finger tap tracking
@@ -110,7 +113,12 @@ public final class GestureRecognizer {
     private var twoStartTime: TimeInterval = 0
     private var twoOrigins: [Int: (x: Double, y: Double)] = [:]
     private var twoInvalidated = false
+    private var prevTouchCount = 0
+    private var firstFingerID: Int?
+    private var firstFingerDownAt: TimeInterval = -.infinity
     private var lastTwoFingerTapAt: TimeInterval = -.infinity
+    private var lastTapCentroidX: Double = 0
+    private var lastTapCentroidY: Double = 0
 
     // Two-finger vertical swipe tracking (per-finger origins so a resting finger + 1 scrolling
     // finger is never mistaken for a two-finger swipe).
@@ -121,6 +129,9 @@ public final class GestureRecognizer {
     /// True only while BOTH fingers are actively moving vertically together in the same direction.
     public private(set) var isTwoFingerVerticalSwiping = false
 
+    /// Optional diagnostic callback explaining why a candidate two-finger tap was rejected.
+    public var onDoubleTapRejected: ((String) -> Void)?
+
     public init(config: GestureConfig = GestureConfig()) {
         self.config = config
     }
@@ -130,16 +141,29 @@ public final class GestureRecognizer {
         if isDown {
             twoInvalidated = true
             twoSwipeFired = true
+            lastTwoFingerTapAt = -.infinity
         } else {
             lastButtonUp = t
         }
     }
 
+    /// Real scrolling vetoes two-finger double-tap so short scroll lifts never close a tab.
+    public func noteScroll(deltaMagnitude: Double, at t: TimeInterval) {
+        guard deltaMagnitude >= 6.0 else { return }
+        lastScrollAt = t
+        twoInvalidated = true
+        lastTwoFingerTapAt = -.infinity
+    }
+
     public func reset() {
         buttonIsDown = false
+        lastScrollAt = -.infinity
         twoActive = false
         twoOrigins.removeAll()
         twoInvalidated = false
+        prevTouchCount = 0
+        firstFingerID = nil
+        firstFingerDownAt = -.infinity
         lastTwoFingerTapAt = -.infinity
         twoSwipeActive = false
         twoSwipeOrigins.removeAll()
@@ -148,18 +172,30 @@ public final class GestureRecognizer {
     }
 
     @discardableResult
-    public func handleFrame(_ touches: [TouchSample], at t: TimeInterval) -> [BrowserGestureAction] {
+    public func handleFrame(_ touches: [TouchSample], at t: TimeInterval, cursorMoving: Bool = false) -> [BrowserGestureAction] {
+        handleFrame(rawTouches: touches, activeTouches: touches, at: t, cursorMoving: cursorMoving)
+    }
+
+    /// Processes a Multitouch frame:
+    /// - `rawTouches` feeds two-finger vertical swipes (so edge-adjacent swipes never lose a finger)
+    /// - `activeTouches` (edge-filtered) feeds two-finger double-tap (so a thumb/ring finger gripping
+    ///   the side rim never turns a two-finger top tap into a 3-finger touch or blocks `0 -> 2 -> 0`).
+    @discardableResult
+    public func handleFrame(rawTouches: [TouchSample], activeTouches: [TouchSample], at t: TimeInterval, cursorMoving: Bool = false) -> [BrowserGestureAction] {
         guard config.hasAnyAction else {
             if twoActive || twoSwipeActive { reset() }
             return []
         }
-        if touches.isEmpty && !twoActive && !twoSwipeActive {
+        if rawTouches.isEmpty && activeTouches.isEmpty && !twoActive && !twoSwipeActive {
+            prevTouchCount = 0
+            firstFingerID = nil
+            firstFingerDownAt = -.infinity
             return []
         }
 
-        let swipeAction = updateTwoFingerVerticalSwipe(touches, at: t)
+        let swipeAction = updateTwoFingerVerticalSwipe(rawTouches, at: t)
         if swipeAction != nil { twoInvalidated = true }
-        let tapAction = updateTwoFingerDoubleTap(touches, at: t)
+        let tapAction = updateTwoFingerDoubleTap(activeTouches, at: t, cursorMoving: cursorMoving)
         if swipeAction == nil && tapAction == nil { return [] }
         var actions: [BrowserGestureAction] = []
         if let swipeAction { actions.append(swipeAction) }
@@ -169,16 +205,55 @@ public final class GestureRecognizer {
 
     // MARK: Two-finger double-tap
 
-    private func updateTwoFingerDoubleTap(_ touches: [TouchSample], at t: TimeInterval) -> BrowserGestureAction? {
+    private func updateTwoFingerDoubleTap(_ touches: [TouchSample], at t: TimeInterval, cursorMoving: Bool) -> BrowserGestureAction? {
+        defer { prevTouchCount = touches.count }
         guard config.twoFingerDoubleTap != .none else {
             twoActive = false
             twoOrigins.removeAll()
             return nil
         }
 
+        if touches.isEmpty && !twoActive {
+            firstFingerID = nil
+            firstFingerDownAt = -.infinity
+            return nil
+        }
+
         if !twoActive {
-            guard touches.count == 2, !buttonIsDown, t >= cooldownUntil,
-                  t - lastButtonUp >= 0.2 else { return nil }
+            if touches.count == 1 {
+                let id = touches[0].id
+                if prevTouchCount == 0 || firstFingerID != id {
+                    firstFingerID = id
+                    firstFingerDownAt = t
+                }
+                return nil
+            }
+            // Require both fingers to land from an empty top surface: either directly 0 -> 2,
+            // or staggered 0 -> 1 -> 2 within 110ms (rejects a finger that was resting > 110ms).
+            let landedFromEmpty = (prevTouchCount == 0) || (prevTouchCount == 1 && (t - firstFingerDownAt) <= 0.11)
+            guard touches.count == 2 else { return nil }
+            guard landedFromEmpty else {
+                if prevTouchCount < 2 { onDoubleTapRejected?("rested(\(Int((t - firstFingerDownAt)*1000))ms)") }
+                return nil
+            }
+            guard !buttonIsDown, !cursorMoving, t >= cooldownUntil,
+                  t - lastButtonUp >= 0.25,
+                  t - lastScrollAt >= config.scrollCooldown else {
+                if prevTouchCount < 2 {
+                    if cursorMoving { onDoubleTapRejected?("cursorMoving") }
+                    else if t - lastScrollAt < config.scrollCooldown { onDoubleTapRejected?("scrollCooldown") }
+                }
+                return nil
+            }
+            // Reject extreme side-rim grip pairs while keeping natural right-finger taps reliable.
+            let t0 = touches[0], t1 = touches[1]
+            let onTopSurface = t0.x >= 0.03 && t0.x <= 0.97 && t1.x >= 0.03 && t1.x <= 0.97
+            let fingersTogether = abs(t0.x - t1.x) <= 0.80
+            guard onTopSurface && fingersTogether else {
+                if prevTouchCount < 2 { onDoubleTapRejected?("edgeOrWide") }
+                return nil
+            }
+
             twoActive = true
             twoStartTime = t
             twoInvalidated = false
@@ -186,7 +261,7 @@ public final class GestureRecognizer {
             return nil
         }
 
-        if buttonIsDown || touches.count > 2 || (t - twoStartTime) > config.twoFingerTapMaxDuration {
+        if buttonIsDown || cursorMoving || touches.count > 2 || (t - twoStartTime) > config.twoFingerTapMaxDuration {
             twoInvalidated = true
         }
 
@@ -203,21 +278,42 @@ public final class GestureRecognizer {
         }
 
         if remainingCount == 0 {
+            let duration = t - twoStartTime
+            var cx = 0.0, cy = 0.0
+            let originCount = Double(max(1, twoOrigins.count))
+            for (_, o) in twoOrigins { cx += o.x; cy += o.y }
+            cx /= originCount; cy /= originCount
+
+            // Require >= 15ms contact duration to reject 1-frame capacitive sensor flickers
+            // while allowing crisp quick two-finger taps.
             let valid = !twoInvalidated
+                && touches.isEmpty
                 && !buttonIsDown
-                && (t - twoStartTime) <= config.twoFingerTapMaxDuration
+                && duration >= 0.015
+                && duration <= config.twoFingerTapMaxDuration
+                && (t - lastScrollAt) >= config.scrollCooldown
                 && t >= cooldownUntil
             twoActive = false
-            twoOrigins.removeAll()
+            twoOrigins.removeAll(keepingCapacity: true)
             twoInvalidated = false
+            firstFingerID = nil
+            firstFingerDownAt = -.infinity
             guard valid else { return nil }
 
-            if t - lastTwoFingerTapAt <= config.twoFingerDoubleTapWindow {
+            let dcx = cx - lastTapCentroidX
+            let dcy = cy - lastTapCentroidY
+            let sameSpot = (dcx * dcx + dcy * dcy) <= config.twoFingerDoubleTapMaxCentroidDistance * config.twoFingerDoubleTapMaxCentroidDistance
+            let gap = t - lastTwoFingerTapAt
+
+            // Require >= 45ms gap between tap 1 and tap 2 to reject rapid capacitive bounce.
+            if gap >= 0.045 && gap <= config.twoFingerDoubleTapWindow && sameSpot {
                 lastTwoFingerTapAt = -.infinity
                 cooldownUntil = t + config.cooldown
                 return config.twoFingerDoubleTap
             } else {
                 lastTwoFingerTapAt = t
+                lastTapCentroidX = cx
+                lastTapCentroidY = cy
                 return nil
             }
         }

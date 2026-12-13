@@ -26,12 +26,39 @@ final class EventTap {
     var devices = DeviceSettingsIndex()
     /// Enables 120Hz ProMotion half-step resampling for uneven 70–90Hz Bluetooth Magic Mouse scrolls.
     var proMotion120HzResampling = true
-    /// Lock-protected flag set by `TapController` when 3+ fingers are touching (avoids any
-    /// main-thread wait inside the high-priority EventTap callback).
+    /// Stops active scroll momentum the instant a new finger lands on the Magic Mouse surface.
+    var stopMomentumOnTouch = true
+    /// Lock-protected touch count and 3-finger flag updated by `TapController`.
     private var _threeFingerMiddleReady = false
+    private var _activeTouchCount = 0
+    private var _momentumBaseTouchCount = 0
     var isThreeFingerMiddleReady: Bool {
         get { withStateLock { _threeFingerMiddleReady } }
         set { withStateLock { _threeFingerMiddleReady = newValue } }
+    }
+
+    func updateActiveTouchCount(_ count: Int, threeFingerMiddleEnabled: Bool) {
+        let shouldBrake: Bool = withStateLock {
+            _activeTouchCount = count
+            _threeFingerMiddleReady = threeFingerMiddleEnabled && count >= 3
+            guard stopMomentumOnTouch, blocker.isMomentumVisible else { return false }
+            if count < _momentumBaseTouchCount {
+                _momentumBaseTouchCount = count
+                return false
+            }
+            if count > _momentumBaseTouchCount {
+                blocker.stopMomentumOnTouch()
+                stopOnTouchBrakes += 1
+                return true
+            }
+            return false
+        }
+        if shouldBrake, let rl = tapRunLoop {
+            CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                self?.cancelPendingResample()
+            }
+            CFRunLoopWakeUp(rl)
+        }
     }
     /// Fired the first time a device sends an event (a mouse was just connected or woke up).
     var onNewDevice: (() -> Void)? {
@@ -47,6 +74,8 @@ final class EventTap {
     private var middleClickConverted = false
     /// Absorbs tiny accidental drags right after a stiff Magic Mouse click.
     let jitterFilter = ClickJitterFilter()
+    /// Absorbs tiny shell-flex cursor wobble during the ~65ms before a stiff Magic Mouse click.
+    let preClickFreeze = PreClickPointerFreeze()
     /// Sub-pixel remainder accumulator so slow micro-scrolls and momentum tails never lose
     /// fractional pixels to integer rounding on `PointDeltaAxis`.
     private var subpixelRemX: Double = 0
@@ -54,6 +83,7 @@ final class EventTap {
     /// Pending 120Hz half-step remainder (accessed exclusively on `tapRunLoop`).
     private var pendingResampleX: Double = 0
     private var pendingResampleY: Double = 0
+    private var pendingResampleEvent: CGEvent?
     private var resampleTimer: CFRunLoopTimer?
 
     /// Non-nil while a synthetic drag holds the button down (value = that press's click state).
@@ -70,9 +100,31 @@ final class EventTap {
                 return c
             }
             guard changed else { return }
-            if let port = movedTap {
-                CGEvent.tapEnable(tap: port, enable: newValue != nil)
-            }
+            updateMovedTapEnabled()
+        }
+    }
+
+    private var shouldRunMovedTap: Bool {
+        withStateLock { _syntheticDragClickState != nil || preClickFreeze.isArmed }
+    }
+
+    func updateMovedTapEnabled() {
+        if let port = movedTap {
+            CGEvent.tapEnable(tap: port, enable: shouldRunMovedTap)
+        }
+    }
+
+    func notePreClick(at t: TimeInterval) {
+        // Only freeze cursor wobble when the pointer was already resting on a target (>= 40ms
+        // since the last mouseMoved). Never interrupt active slow cursor movement!
+        let idleTime = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
+        guard idleTime >= 0.04 else { return }
+        let armed: Bool = withStateLock {
+            preClickFreeze.notePreClick(at: t)
+            return preClickFreeze.isArmed
+        }
+        if armed {
+            updateMovedTapEnabled()
         }
     }
 
@@ -87,6 +139,25 @@ final class EventTap {
     /// here (rather than in `otherDevicesSeen`) means the registry lookup failed, not the match.
     private(set) var unidentifiedScrolls = 0
     private(set) var swallowedCount = 0
+    /// Per-feature hit counters (all incremented under `stateLock` or exclusively on `tapRunLoop`).
+    private(set) var resampledActiveFrames = 0
+    private(set) var resampledMomentumFrames = 0
+    private(set) var stopOnTouchBrakes = 0
+    private(set) var clickJitterSwallowed = 0
+    private(set) var preClickPointerFreezes = 0
+    private(set) var threeFingerMiddleConverted = 0
+
+    func resetMetrics() {
+        withStateLock {
+            swallowedCount = 0
+            resampledActiveFrames = 0
+            resampledMomentumFrames = 0
+            stopOnTouchBrakes = 0
+            clickJitterSwallowed = 0
+            preClickPointerFreezes = 0
+            threeFingerMiddleConverted = 0
+        }
+    }
 
     /// Devices that sent events but are left alone (trackpads, mostly). If the mouse you are
     /// holding shows up here, identification is what's wrong.
@@ -192,7 +263,7 @@ final class EventTap {
             if let s = self.runLoopSource { CFRunLoopAddSource(rl, s, .commonModes) }
             if let ms = self.movedRunLoopSource { CFRunLoopAddSource(rl, ms, .commonModes) }
             if let p = self.tap { CGEvent.tapEnable(tap: p, enable: true) }
-            if let mp = self.movedTap { CGEvent.tapEnable(tap: mp, enable: self.syntheticDragClickState != nil) }
+            if let mp = self.movedTap { CGEvent.tapEnable(tap: mp, enable: self.shouldRunMovedTap) }
             ready.signal()
             CFRunLoopRun()
         }
@@ -213,6 +284,7 @@ final class EventTap {
         withStateLock {
             middleClickConverted = false
             jitterFilter.reset()
+            preClickFreeze.reset()
             subpixelRemX = 0
             subpixelRemY = 0
         }
@@ -225,9 +297,7 @@ final class EventTap {
         if let port = tap {
             CGEvent.tapEnable(tap: port, enable: true)
         }
-        if let movedPort = movedTap {
-            CGEvent.tapEnable(tap: movedPort, enable: syntheticDragClickState != nil)
-        }
+        updateMovedTapEnabled()
     }
 
     func stop() {
@@ -255,6 +325,7 @@ final class EventTap {
         withStateLock {
             middleClickConverted = false
             jitterFilter.reset()
+            preClickFreeze.reset()
             subpixelRemX = 0
             subpixelRemY = 0
         }
@@ -285,7 +356,10 @@ final class EventTap {
             let action: Int = withStateLock {
                 if middleClickConverted { return 1 }
                 let loc = event.location
-                if jitterFilter.shouldSwallowDrag(x: loc.x, y: loc.y, at: seconds(event)) { return 2 }
+                if jitterFilter.shouldSwallowDrag(x: loc.x, y: loc.y, at: seconds(event)) {
+                    clickJitterSwallowed += 1
+                    return 2
+                }
                 return 0
             }
             if action == 1 {
@@ -304,14 +378,29 @@ final class EventTap {
         }
     }
 
-    /// The motion tap's callback — only live while a synthetic drag holds the button.
+    /// The motion tap's callback — only live during a synthetic drag or the tiny ~65ms pre-click
+    /// freeze window. Never warps the cursor.
     private func handleMoved(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let port = movedTap, syntheticDragClickState != nil {
+            if let port = movedTap, shouldRunMovedTap {
                 CGEvent.tapEnable(tap: port, enable: true)
             }
         case .mouseMoved:
+            let (swallow, shouldDisable): (Bool, Bool) = withStateLock {
+                guard preClickFreeze.isArmed else { return (false, _syntheticDragClickState == nil) }
+                guard mouseKind(of: event, .button) == .magicMouse else { return (false, false) }
+                let dx = event.getDoubleValueField(.mouseEventDeltaX)
+                let dy = event.getDoubleValueField(.mouseEventDeltaY)
+                let s = preClickFreeze.shouldSwallowMove(dx: dx, dy: dy, at: seconds(event))
+                if s { preClickPointerFreezes += 1 }
+                let done = !preClickFreeze.isArmed && _syntheticDragClickState == nil
+                return (s, done)
+            }
+            if shouldDisable, let port = movedTap {
+                CGEvent.tapEnable(tap: port, enable: false)
+            }
+            if swallow { return nil }
             if let clickState = syntheticDragClickState {
                 Self.convertMovedToDragged(event, clickState: clickState)
             }
@@ -371,11 +460,12 @@ final class EventTap {
         if isDown { cancelPendingResample() }
         let t = seconds(event)
         var button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
-        let convertedDown: Bool = withStateLock {
+        let (convertedDown, disarmedFreeze): (Bool, Bool) = withStateLock {
             var didConvert = false
             if isDown, event.type == .leftMouseDown {
                 if _threeFingerMiddleReady {
                     middleClickConverted = true
+                    threeFingerMiddleConverted += 1
                     event.type = .otherMouseDown
                     event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
                     button = 2
@@ -390,13 +480,18 @@ final class EventTap {
                 button = 2
             }
             blocker.magicMouseButton(button, isDown: isDown, at: t)
+            let wasArmed = preClickFreeze.isArmed
+            preClickFreeze.notePhysicalButton()
             if event.type == .leftMouseDown {
                 let loc = event.location
                 jitterFilter.buttonDown(x: loc.x, y: loc.y, at: t)
             } else if event.type == .leftMouseUp {
                 jitterFilter.buttonUp()
             }
-            return didConvert
+            return (didConvert, wasArmed)
+        }
+        if disarmedFreeze {
+            updateMovedTapEnabled()
         }
         if convertedDown {
             log.info("three-finger physical click → middle click down")
@@ -442,8 +537,15 @@ final class EventTap {
             )
             let dec = blocker.handleScroll(e)
             if case .drop = dec { swallowedCount += 1 }
+            if isMagic && momentum == .began {
+                _momentumBaseTouchCount = _activeTouchCount
+            }
+            // Only resample active vertical finger-on-surface scrolling; leave native momentum and
+            // horizontal swipes untouched so macOS elastic rubber-banding and browser Back/Forward
+            // swipe gestures stay 100% intact with zero dropped tail.
+            let isVerticalDominant = abs(dy) >= abs(dx)
             let resample = proMotion120HzResampling && isMagic && isContinuous
-                && momentum == .none && phase == .changed && mods.isEmpty
+                && momentum == .none && phase == .changed && mods.isEmpty && isVerticalDominant
             return (isMagic, dec, resample)
         }
 
@@ -461,8 +563,11 @@ final class EventTap {
             }
         }
 
-        if phase == .ended || phase == .cancelled || momentum == .began {
-            flushPendingResample()
+        // CRITICAL: Never `ev.post` a pending `.changed` half-step inside `.ended`/`.cancelled`/momentum
+        // callbacks — `ev.post` enqueues AFTER the current `.ended` event, which wedges macOS
+        // rubber-banding at the top and bottom of scroll views. Cancel cleanly instead.
+        if phase == .began || phase == .ended || phase == .cancelled || momentum != .none {
+            cancelPendingResample()
         }
 
         switch decision {
@@ -475,16 +580,18 @@ final class EventTap {
             cancelPendingResample()
             return nil
         case .rewrite(let r):
-            apply(r, to: event, canResample: allowResample && !r.swapAxes)
+            let canSplit = allowResample && !r.swapAxes && r.momentum != .ended && r.phase != .ended && r.phase != .cancelled
+            apply(r, to: event, canResample: canSplit)
             return Unmanaged.passUnretained(event)
         }
     }
 
     // MARK: 120Hz ProMotion Half-Step Resampler (runs exclusively on `tapRunLoop`)
 
-    private func scheduleResampleHalfStep(dx: Double, dy: Double) {
+    private func scheduleResampleHalfStep(dx: Double, dy: Double, template: CGEvent) {
         pendingResampleX = dx
         pendingResampleY = dy
+        pendingResampleEvent = template.copy()
         if let existing = resampleTimer {
             CFRunLoopTimerInvalidate(existing)
             resampleTimer = nil
@@ -508,10 +615,13 @@ final class EventTap {
         }
         let px = pendingResampleX
         let py = pendingResampleY
+        let template = pendingResampleEvent
         pendingResampleX = 0
         pendingResampleY = 0
-        guard abs(px) >= 0.05 || abs(py) >= 0.05 else { return }
+        pendingResampleEvent = nil
+        guard let ev = template, abs(px) >= 0.05 || abs(py) >= 0.05 else { return }
 
+        let isMomentum = ev.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
         let (emitX, emitY): (Int64, Int64) = withStateLock {
             var ex: Int64 = 0, ey: Int64 = 0
             if px != 0 {
@@ -520,24 +630,17 @@ final class EventTap {
             if py != 0 {
                 let ty = py + subpixelRemY; let ry = ty.rounded(); subpixelRemY = ty - ry; ey = Int64(ry)
             }
+            if ex != 0 || ey != 0 {
+                if isMomentum { resampledMomentumFrames += 1 } else { resampledActiveFrames += 1 }
+            }
             return (ex, ey)
         }
         guard emitX != 0 || emitY != 0 else { return }
 
-        let source = CGEventSource(stateID: .combinedSessionState)
-        source?.localEventsSuppressionInterval = 0
-        guard let ev = CGEvent(
-            scrollWheelEvent2Source: source,
-            units: .pixel,
-            wheelCount: 2,
-            wheel1: 0,
-            wheel2: 0,
-            wheel3: 0
-        ) else { return }
+        // Posting a copy of the original hardware CGEvent preserves all private macOS fields
+        // (including kCGScrollWheelEventDirectionInvertedFromDevice = 137 and gesture metadata)
+        // so apps like WeChat/AppKit/Electron never flip scroll direction on resampled half-steps.
         ev.setIntegerValueField(.eventSourceUserData, value: TapController.syntheticScrollTag)
-        ev.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        ev.setIntegerValueField(.scrollWheelEventScrollPhase, value: 2) // .changed
-        ev.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
         ev.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Int64((py / 10.0).rounded()))
         ev.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((px / 10.0).rounded()))
         ev.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: emitY)
@@ -553,6 +656,7 @@ final class EventTap {
         } else if let existing = resampleTimer {
             CFRunLoopTimerInvalidate(existing)
             resampleTimer = nil
+            pendingResampleEvent = nil
         }
     }
 
@@ -563,6 +667,7 @@ final class EventTap {
         }
         pendingResampleX = 0
         pendingResampleY = 0
+        pendingResampleEvent = nil
     }
 
     /// Writes a rewrite back onto the CGEvent. Deltas exist in three parallel representations
@@ -627,7 +732,7 @@ final class EventTap {
                 lineY = pointY / 10.0
                 fixedX = pointX / 10.0
                 fixedY = pointY / 10.0
-                scheduleResampleHalfStep(dx: halfX, dy: halfY)
+                scheduleResampleHalfStep(dx: halfX, dy: halfY, template: event)
             }
         }
 

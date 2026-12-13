@@ -46,6 +46,30 @@ final class GestureRecognizerTests: XCTestCase {
         XCTAssertEqual(g.handleFrame([], at: 1.28), [])
     }
 
+    func testTwoFingerDoubleTapVetoedByScrollCursorAndDistance() {
+        // 1. Scroll between taps vetoes closeTab
+        let g1 = GestureRecognizer()
+        XCTAssertEqual(g1.handleFrame(twoFingers(baseID: 1), at: 1.00), [])
+        XCTAssertEqual(g1.handleFrame([], at: 1.06), [])
+        g1.noteScroll(deltaMagnitude: 12, at: 1.12)
+        XCTAssertEqual(g1.handleFrame(twoFingers(baseID: 3), at: 1.20), [])
+        XCTAssertEqual(g1.handleFrame([], at: 1.26), [])
+
+        // 2. Moving cursor (repositioning mouse) vetoes closeTab
+        let g2 = GestureRecognizer()
+        XCTAssertEqual(g2.handleFrame(twoFingers(baseID: 1), at: 1.00), [])
+        XCTAssertEqual(g2.handleFrame([], at: 1.06), [])
+        XCTAssertEqual(g2.handleFrame(twoFingers(baseID: 3), at: 1.20, cursorMoving: true), [])
+        XCTAssertEqual(g2.handleFrame([], at: 1.26), [])
+
+        // 3. Second tap far from first tap vetoes closeTab
+        let g3 = GestureRecognizer()
+        XCTAssertEqual(g3.handleFrame(twoFingers(baseID: 1), at: 1.00), [])
+        XCTAssertEqual(g3.handleFrame([], at: 1.06), [])
+        XCTAssertEqual(g3.handleFrame(twoFingers(dy: -0.25, baseID: 3), at: 1.20), [])
+        XCTAssertEqual(g3.handleFrame([], at: 1.26), [])
+    }
+
     func testTwoFingerVerticalSwipesSwitchTabs() {
         let g = GestureRecognizer()
         // Swipe up -> previousTab

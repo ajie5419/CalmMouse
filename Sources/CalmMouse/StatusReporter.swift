@@ -54,6 +54,10 @@ enum StatusReporter {
         var dragConversionActive: Bool
         /// Other apps changing mouse input in the same areas mosE is busy with.
         var otherMouseApps: [String] = []
+        /// Live HID values read directly back from macOS IOHIDEventSystem.
+        var liveHID: LiveHIDState?
+        /// Quantitative per-feature hit counters since launch (or last reset).
+        var featureMetrics: FeatureMetrics?
     }
 
     static var fileURL: URL {

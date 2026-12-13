@@ -82,6 +82,18 @@ final class TapController {
     private(set) var rightTapsPosted = 0
     private(set) var middleTapsPosted = 0
     private(set) var dragsPosted = 0
+    private(set) var restingHorizFrames = 0
+    private(set) var preClickScrollLocks = 0
+    private(set) var edgeOnlySuppressedFrames = 0
+    private(set) var browserGesturesFired = 0
+
+    func resetMetrics() {
+        middleTapsPosted = 0
+        restingHorizFrames = 0
+        preClickScrollLocks = 0
+        edgeOnlySuppressedFrames = 0
+        browserGesturesFired = 0
+    }
 
     /// Fired with the press's click state on drag-down and nil on release, so the EventTap can
     /// rewrite hardware motion into dragged events for exactly the pressed interval.
@@ -120,6 +132,9 @@ final class TapController {
     init(recognizer: TapRecognizer, gestures: GestureRecognizer = GestureRecognizer()) {
         self.recognizer = recognizer
         self.gestures = gestures
+        self.gestures.onDoubleTapRejected = { reason in
+            Diagnostics.record(.gesture, "2-finger tap ignored: \(reason)")
+        }
         TapController.shared = self
     }
 
@@ -127,6 +142,7 @@ final class TapController {
 
     func start() {
         guard Multitouch.isAvailable else { return }
+        if !devices.isEmpty && rescanTimer != nil { return }
         attachDevices()
         // The Magic Mouse drops off Bluetooth and comes back all the time; poll the device list
         // and re-attach when its membership changes. Cheap (a registry snapshot every few seconds).
@@ -225,6 +241,7 @@ final class TapController {
     }
 
     func scrollActivity(deltaMagnitude: Double, at t: TimeInterval) {
+        gestures.noteScroll(deltaMagnitude: deltaMagnitude, at: t)
         handle(recognizer.noteScroll(deltaMagnitude: deltaMagnitude, at: t))
     }
 
@@ -251,6 +268,7 @@ final class TapController {
             onRawTouchFrame?(touches, t)
 
             let edge = edgeRejection.filter(touches)
+            if edge.edgeOnly { edgeOnlySuppressedFrames += 1 }
             if edge.edgeOnly != lastEdgeOnly {
                 lastEdgeOnly = edge.edgeOnly
                 onEdgeOnlyTouchChanged?(edge.edgeOnly)
@@ -264,6 +282,7 @@ final class TapController {
             }
 
             if preClick.detect(activeTouches) {
+                preClickScrollLocks += 1
                 onPreClickDetected?()
             }
             // Feed raw touches so multi-finger gestures (resting-finger horizontal scroll and
@@ -272,25 +291,32 @@ final class TapController {
                 onRestingHorizontalScroll?(hScroll)
             }
 
-            let needsCursor = recognizer.config.enabled || recognizer.dragActive
+            let wantsDoubleTapCursor = gestures.config.enabled && gestures.config.twoFingerDoubleTap != .none && touches.count == 2
+            let needsCursor = recognizer.config.enabled || recognizer.dragActive || wantsDoubleTapCursor
             let cursor: CGPoint? = needsCursor ? CGEvent(source: nil)?.location : nil
             let cursorMoving: Bool
+            let cursorMovingHard: Bool
             if let cursor, let last = lastCursorPosition {
                 let dx = cursor.x - last.x
                 let dy = cursor.y - last.y
-                cursorMoving = (dx * dx + dy * dy) > 2.25
+                let distSq = dx * dx + dy * dy
+                cursorMoving = distSq > 2.25
+                // Two-finger tapping on the lightweight Magic Mouse easily nudges the shell by
+                // 2–4 pt; only veto double-tap on genuine mouse travel (> 6 pt/frame).
+                cursorMovingHard = distSq > 36.0
             } else {
                 cursorMoving = false
+                cursorMovingHard = false
             }
             lastCursorPosition = cursor
 
-            if needsCursor || recognizer.config.threeFingerMiddleClick {
+            if recognizer.config.enabled || recognizer.dragActive || recognizer.config.threeFingerMiddleClick {
                 // Use raw touches whenever 3+ fingers are present or single-finger tap-to-click
                 // is off, so three-finger tap never loses an outer finger to edge rejection.
                 let tapInput = (!recognizer.config.enabled || touches.count >= 3) ? touches : activeTouches
                 handle(recognizer.handleFrame(tapInput, at: t, cursorMoving: cursorMoving))
             }
-            for action in gestures.handleFrame(touches, at: t) {
+            for action in gestures.handleFrame(rawTouches: touches, activeTouches: activeTouches, at: t, cursorMoving: cursorMovingHard) {
                 performBrowserGesture(action)
             }
             let suppressing = gestures.isTwoFingerVerticalSwiping
@@ -465,6 +491,9 @@ final class TapController {
             synthVelocityX = 0
             synthGestureOpen = true
             Diagnostics.record(.scroll, "resting-finger horizontal scroll began")
+            // Emit `.mayBegin` (128) right before `.began` (1) so macOS browsers (Safari/Chrome/Firefox)
+            // recognize resting-finger horizontal swipes for native Back/Forward edge navigation too.
+            emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 128, momentumPhase: 0)
             emitSyntheticHorizontalEvent(pointX: rawX, scrollPhase: 1, momentumPhase: 0)
 
         case .changed(let dx):
@@ -573,6 +602,9 @@ final class TapController {
         ) else { return }
         event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticScrollTag)
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        if let invertedField = CGEventField(rawValue: 137) {
+            event.setIntegerValueField(invertedField, value: cachedNaturalScroll ? 1 : 0)
+        }
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
         // Line delta first (setting it overwrites point/fixed deltas), then point and fixed (point / 10).
@@ -580,6 +612,7 @@ final class TapController {
         event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: emitIntX)
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX / 10.0)
         event.post(tap: .cghidEventTap)
+        if emitIntX != 0 { restingHorizFrames += 1 }
     }
 
     private func performBrowserGesture(_ action: BrowserGestureAction) {
@@ -609,6 +642,7 @@ final class TapController {
         up.flags = flags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+        browserGesturesFired += 1
         onBrowserGestureFired?()
         log.info("browser gesture → \(action.rawValue)")
         Diagnostics.record(.gesture, "browser gesture -> \(action.rawValue)")

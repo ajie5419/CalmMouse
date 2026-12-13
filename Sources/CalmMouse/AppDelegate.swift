@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tap.onMagicHorizontalScroll = { [weak self] t in self?.tapToClick.noteNativeHorizontalScroll(at: t) }
         tapToClick.onActiveTouchCountChanged = { [weak self] count in
             guard let self else { return }
-            self.tap.isThreeFingerMiddleReady = self.settings.threeFingerMiddleClick && count >= 3
+            self.tap.updateActiveTouchCount(count, threeFingerMiddleEnabled: self.settings.threeFingerMiddleClick)
         }
         tapToClick.onDragPressChanged = { [weak self] clickState in self?.tap.syntheticDragClickState = clickState }
         tapToClick.onTwoFingerSwipeSuppressChanged = { [weak self] swiping in
@@ -63,8 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.tap.withBlocker { $0.suppressExternally(until: MachTime.now() + 0.30) }
         }
         tapToClick.onPreClickDetected = { [weak self] in
-            guard let self, self.settings.enabled, self.settings.preClickScrollLock else { return }
-            self.tap.withBlocker { $0.suppressPreClick(until: MachTime.now() + 0.09) }
+            guard let self, self.settings.enabled else { return }
+            let now = MachTime.now()
+            if self.settings.preClickScrollLock {
+                self.tap.withBlocker { $0.suppressPreClick(until: now + 0.09) }
+            }
+            if self.settings.preClickPointerFreeze {
+                self.tap.notePreClick(at: now)
+            }
         }
         tapToClick.onRestingHorizontalScroll = { [weak self] output in
             guard let self, self.settings.enabled else { return }
@@ -154,6 +160,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                name: Feedback.sendRequested, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(exportDiagnostics),
                                                name: Diagnostics.exportRequested, object: nil)
+        RuntimeMonitor.shared.provider = { [weak self] in
+            self?.collectRuntimeMonitorSnapshot() ?? RuntimeMonitor.DataSnapshot()
+        }
+        RuntimeMonitor.shared.resetHandler = { [weak self] in
+            self?.tap.resetMetrics()
+            self?.tapToClick.resetMetrics()
+        }
         _ = settings.firstLaunchDate        // starts the invite's one-week clock
         NotificationCenter.default.addObserver(self, selector: #selector(openOnboarding),
                                                name: .calmMouseShowOnboarding, object: nil)
@@ -235,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TapController.shouldRun(enabled: settings.enabled, tapToClick: settings.tapToClick,
                                    threeFingerMiddleClick: settings.threeFingerMiddleClick,
                                    browserGestures: settings.gestureConfig.hasAnyAction,
-                                   preClickScrollLock: settings.preClickScrollLock,
+                                   preClickScrollLock: settings.preClickScrollLock || settings.preClickPointerFreeze || (settings.momentumEnabled && settings.stopMomentumOnTouch),
                                    restingFingerHorizontalScroll: !settings.blockHorizontalScroll,
                                    edgeRejection: settings.edgeRejectionMargin > 0.001,
                                    gripLearning: settings.gripLearningEnabled,
@@ -257,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pointerSpeed.enabled = enabled
         pointerSpeed.magicMouseSpeed = effective(settings.chosenMagicMouseTrackingSpeed)
         pointerSpeed.disableMagicMouseAcceleration = settings.disableMagicMouseAcceleration
+        pointerSpeed.magicMouseAcceleration = settings.chosenMagicMouseAcceleration
         pointerSpeed.apply()
     }
 
@@ -289,15 +303,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applySettings() {
         applyGripParameters()
         tapToClick.gestures.config = settings.gestureConfig
-        tapToClick.preClick.enabled = settings.preClickScrollLock
+        tapToClick.preClick.enabled = settings.preClickScrollLock || settings.preClickPointerFreeze
         tap.withStateLock {
             tap.jitterFilter.enabled = settings.clickAntiJitter
+            tap.preClickFreeze.enabled = settings.preClickPointerFreeze
             tap.proMotion120HzResampling = settings.proMotion120HzResampling
+            tap.stopMomentumOnTouch = settings.stopMomentumOnTouch
             tap.treatUnknownContinuousAsMagicMouse = settings.treatUnknownContinuousAsMagicMouse
             tap.mouseType = settings.mouseType
             tap.devices = settings.index
         }
-        tap.isThreeFingerMiddleReady = settings.threeFingerMiddleClick && tapToClick.activeTouchCount >= 3
+        tap.updateMovedTapEnabled()
+        tap.updateActiveTouchCount(tapToClick.activeTouchCount, threeFingerMiddleEnabled: settings.threeFingerMiddleClick)
         applyPointerSpeeds(enabled: settings.enabled)
         battery.enabled = settings.batteryWarningEnabled
         battery.threshold = settings.batteryWarningThreshold
@@ -601,8 +618,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsWindowOpen: settingsWindow?.window?.isVisible ?? false,
             scrollBlocker: blocker.debugSnapshot(at: MachTime.now()),
             dragConversionActive: tap.syntheticDragClickState != nil,
-            otherMouseApps: ConflictMonitor.shared.conflicts.map(\.name)
+            otherMouseApps: ConflictMonitor.shared.conflicts.map(\.name),
+            liveHID: pointerSpeed.readLiveHIDState(),
+            featureMetrics: collectFeatureMetrics()
         ))
+    }
+
+    private func collectFeatureMetrics() -> FeatureMetrics {
+        let tapCounts = tap.withStateLock {
+            (
+                tap.resampledActiveFrames,
+                tap.resampledMomentumFrames,
+                tap.stopOnTouchBrakes,
+                tap.clickJitterSwallowed,
+                tap.preClickPointerFreezes,
+                tap.threeFingerMiddleConverted,
+                tap.swallowedCount
+            )
+        }
+        return FeatureMetrics(
+            resampledActiveFrames: tapCounts.0,
+            resampledMomentumFrames: tapCounts.1,
+            stopOnTouchBrakes: tapCounts.2,
+            restingHorizFrames: tapToClick.restingHorizFrames,
+            clickJitterSwallowed: tapCounts.3,
+            preClickScrollLocks: tapToClick.preClickScrollLocks,
+            preClickPointerFreezes: tapCounts.4,
+            edgeOnlySuppressedFrames: tapToClick.edgeOnlySuppressedFrames,
+            threeFingerMiddleConverted: tapCounts.5,
+            threeFingerMiddleTaps: tapToClick.middleTapsPosted,
+            browserGesturesFired: tapToClick.browserGesturesFired,
+            totalEventsSwallowed: tapCounts.6
+        )
+    }
+
+    private func collectRuntimeMonitorSnapshot() -> RuntimeMonitor.DataSnapshot {
+        RuntimeMonitor.DataSnapshot(
+            tapRunning: tap.isRunning,
+            multitouchListening: tapToClick.isListening,
+            hid: pointerSpeed.readLiveHIDState(),
+            metrics: collectFeatureMetrics(),
+            updatedAt: Date()
+        )
     }
 
     // MARK: Actions
@@ -666,6 +723,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let grip = GripProfileStore.shared
         let conflicts = ConflictMonitor.shared.conflicts.map(\.name)
         let connectedMice = mice.connected.map(\.summary)
+        let hid = pointerSpeed.readLiveHIDState()
+        let fm = collectFeatureMetrics()
         let metadata: [(String, String)] = [
             ("App", "mosE \(ver) (\(build))"),
             ("macOS", Feedback.macOSVersion),
@@ -676,12 +735,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("Battery", battery.latest.map { "\($0.percent)%" } ?? "unknown"),
             ("Active app", blocker.activeBundleID ?? "none"),
             ("Conflicting mouse apps", conflicts.isEmpty ? "none" : conflicts.joined(separator: ", ")),
+            ("Live HID read-back", "DPI=\(hid.magicMouseDPI.map(String.init) ?? "n/a") linear=\(hid.linearScaling.map(String.init) ?? "n/a") mouseAccel=\(hid.mouseAcceleration.map { String(format: "%.3f", $0) } ?? "n/a") trackpadAccel=\(hid.trackpadAcceleration.map { String(format: "%.3f", $0) } ?? "n/a") status=\(hid.verificationNote)"),
             ("ScrollBlocker", blocker.debugSnapshot(at: MachTime.now())),
-            ("Scroll settings", "speed=\(settings.scrollSpeed)x horiz=\(settings.horizontalScrollSpeed)x accel=\(settings.scrollAcceleration) smooth=\(Int((settings.scrollSmoothing * 100).rounded()))% deadZone=\(Int(settings.deadZone))pt axisLock=\(settings.axisLock) momentum=\(settings.momentumEnabled)(\(Int((settings.momentumDecay * 100).rounded()))%)"),
-            ("Protection settings", "blockWhileClick=\(settings.blockScrollWhileClicked) preClick=\(settings.preClickScrollLock) antiJitter=\(settings.clickAntiJitter) edgeMargin=\(Int((settings.edgeRejectionMargin * 100).rounded()))%"),
+            ("Scroll settings", "speed=\(settings.scrollSpeed)x horiz=\(settings.horizontalScrollSpeed)x accel=\(settings.scrollAcceleration) smooth=\(Int((settings.scrollSmoothing * 100).rounded()))% deadZone=\(Int(settings.deadZone))pt axisLock=\(settings.axisLock) momentum=\(settings.momentumEnabled)(\(Int((settings.momentumDecay * 100).rounded()))%) stopOnTouch=\(settings.stopMomentumOnTouch) resample120Hz=\(settings.proMotion120HzResampling)"),
+            ("Protection settings", "blockWhileClick=\(settings.blockScrollWhileClicked) preClickScroll=\(settings.preClickScrollLock) preClickPointer=\(settings.preClickPointerFreeze) antiJitter=\(settings.clickAntiJitter) edgeMargin=\(Int((settings.edgeRejectionMargin * 100).rounded()))%"),
             ("Gesture settings", "tapToClick=\(settings.tapToClick) 3FingerMid=\(settings.threeFingerMiddleClick) browserGestures=\(settings.browserGesturesEnabled)"),
             ("Grip profile", "adaptive=\(settings.gripAdaptiveEnabled) learning=\(settings.gripLearningEnabled) samples=\(grip.totalSamples) (\(grip.confidencePercent)%) tilt=\(String(format: "%+.1f°", grip.scrollTiltDegrees)) edges=L\(grip.leftEdgePercent)%/R\(grip.rightEdgePercent)% split=\(grip.rightSplitPercent)%"),
-            ("Counters", "frames=\(tapToClick.framesReceived) touches=\(tapToClick.touchesSeen) swallowed=\(tap.swallowedCount) midTaps=\(tapToClick.middleTapsPosted)"),
+            ("Feature counters", "120HzActive=\(fm.resampledActiveFrames) 120HzMomentum=\(fm.resampledMomentumFrames) stopOnTouch=\(fm.stopOnTouchBrakes) restingHoriz=\(fm.restingHorizFrames) clickJitter=\(fm.clickJitterSwallowed) preClickScroll=\(fm.preClickScrollLocks) preClickPointer=\(fm.preClickPointerFreezes) edgeRejected=\(fm.edgeOnlySuppressedFrames) 3FingerMidConv=\(fm.threeFingerMiddleConverted) 3FingerMidTap=\(fm.threeFingerMiddleTaps) browserGestures=\(fm.browserGesturesFired) swallowed=\(fm.totalEventsSwallowed)"),
         ]
         let report = Diagnostics.shared.formattedReport(metadata: metadata)
 

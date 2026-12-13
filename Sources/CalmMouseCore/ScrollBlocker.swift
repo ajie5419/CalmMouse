@@ -142,8 +142,18 @@ public final class ScrollBlocker {
     private var suppressingMomentum = false
     /// Apps saw a momentum "began" and are entitled to a matching "ended".
     private var momentumVisible = false
+    /// Set when a new finger lands on the surface during momentum to brake immediately.
+    private var momentumStoppedByTouch = false
     /// Timestamp when the current momentum coast began (for smooth decay).
     private var momentumBeganAt: TimeInterval = 0
+
+    public var isMomentumVisible: Bool { momentumVisible }
+
+    /// Brakes active scroll momentum immediately when a new finger lands on the surface.
+    public func stopMomentumOnTouch() {
+        guard momentumVisible else { return }
+        momentumStoppedByTouch = true
+    }
 
     // Dead zone.
     private var deadZoneTravel: Double = 0
@@ -234,6 +244,7 @@ public final class ScrollBlocker {
         blockUntil = 0
         suppressingGesture = false
         suppressingMomentum = false
+        momentumStoppedByTouch = false
     }
 
     /// Safety valve: the system reports no buttons pressed but we think some are (missed mouse-up).
@@ -313,7 +324,10 @@ public final class ScrollBlocker {
         switch e.phase {
         case .mayBegin:
             beginNewGesture()
-            if blocking || softBlocksNew {
+            // Only hard blocking (button down / release grace / browser vertical swipe) drops `.mayBegin`.
+            // Soft guards (edge grip / pre-click) wait for `.began` so a horizontal Back/Forward
+            // swipe that starts near the mouse edge never loses its `.mayBegin` handshake.
+            if blocking {
                 suppressingGesture = true
                 return .drop
             }
@@ -383,11 +397,14 @@ public final class ScrollBlocker {
         if !deadZonePassed {
             let step = abs(e.deltaX) + abs(e.deltaY)
             deadZoneTravel += step
+            // Horizontal swipes (e.g. browser Back/Forward) bypass the vertical nudge dead zone
+            // so `.began` immediately follows `.mayBegin` without breaking browser swipe trackers.
+            let isHorizontalSwipe = abs(e.deltaX) > abs(e.deltaY) && abs(e.deltaX) >= 1.0
             // Velocity-aware dead zone: a deliberate fast flick (>= 65% of deadZone and >= 5 pt
             // in a single frame) starts immediately on frame 0 instead of eating the first frame,
             // while slow resting-finger micro-nudges (1–3 pt) still accumulate the full dead zone.
             let fastFlick = step >= max(config.deadZone * 0.65, 5.0)
-            if deadZoneTravel < config.deadZone && !fastFlick { return .drop }
+            if deadZoneTravel < config.deadZone && !fastFlick && !isHorizontalSwipe { return .drop }
             deadZonePassed = true
             // Apps never saw the real `began`; relabel this event so the gesture is well-formed.
             visible = .began
@@ -403,6 +420,17 @@ public final class ScrollBlocker {
 
         if suppressingMomentum {
             if e.momentum == .ended { suppressingMomentum = false }
+            return .drop
+        }
+
+        if momentumStoppedByTouch {
+            momentumStoppedByTouch = false
+            lastMomentumKillReason = "stopOnTouch"
+            if e.momentum != .ended { suppressingMomentum = true }
+            if momentumVisible {
+                momentumVisible = false
+                return .rewrite(ScrollRewrite(phase: .none, momentum: .ended, zeroX: true, zeroY: true))
+            }
             return .drop
         }
 
@@ -456,6 +484,7 @@ public final class ScrollBlocker {
         suppressingGesture = false
         suppressingMomentum = false // a new gesture can only start after the previous momentum is over
         momentumVisible = false
+        momentumStoppedByTouch = false
         deadZoneTravel = 0
         deadZonePassed = config.deadZone <= 0
         cumX = 0

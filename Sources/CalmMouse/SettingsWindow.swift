@@ -314,6 +314,7 @@ private struct GeneralPane: View {
     @ObservedObject var mice: MouseEnvironment
     @State private var launchAtLogin = SettingsHelpers.launchAtLoginEnabled()
     @State private var trusted = AXIsProcessTrusted()
+    @State private var showMonitor = false
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -351,8 +352,14 @@ private struct GeneralPane: View {
 
             Section(L("Support")) {
                 LabeledContent("Diagnostics") {
-                    Button("Export Diagnostics…") {
-                        NotificationCenter.default.post(name: Diagnostics.exportRequested, object: nil)
+                    HStack(spacing: Theme.Space.medium) {
+                        Button("Runtime monitor…") {
+                            RuntimeMonitor.shared.refresh()
+                            showMonitor = true
+                        }
+                        Button("Export Diagnostics…") {
+                            NotificationCenter.default.post(name: Diagnostics.exportRequested, object: nil)
+                        }
                     }
                 }
                 LabeledContent("Something not right?") {
@@ -372,6 +379,9 @@ private struct GeneralPane: View {
         }
         .formStyle(.grouped)
         .onReceive(timer) { _ in trusted = AXIsProcessTrusted() }
+        .sheet(isPresented: $showMonitor) {
+            RuntimeMonitorSheet(isPresented: $showMonitor)
+        }
     }
 
     private var lowBatteryLevels: [Int] {
@@ -389,6 +399,94 @@ private struct GeneralPane: View {
                     settings.batteryWarningEnabled = true
                 }
             })
+    }
+}
+
+// MARK: - Runtime Monitor
+
+private struct RuntimeMonitorSheet: View {
+    @Binding var isPresented: Bool
+    @ObservedObject private var monitor = RuntimeMonitor.shared
+    private let refreshTimer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        let s = monitor.snapshot
+        let hid = s.hid
+        let m = s.metrics
+        VStack(spacing: 0) {
+            HStack {
+                Text("Runtime monitor")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(s.tapRunning && hid.verified ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(s.tapRunning ? (hid.verified ? L("Verified") : L("HID mismatch")) : L("Tap inactive"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            Form {
+                Section("System HID read-back") {
+                    metricRow("EventTap / Multitouch", "\(s.tapRunning ? "ON" : "OFF") / \(s.multitouchListening ? "ON" : "OFF")")
+                    metricRow("Magic Mouse DPI", hid.magicMouseDPI.map { "\($0) DPI" } ?? "—")
+                    metricRow("Linear scaling", hid.linearScaling.map { $0 ? L("Linear (1)") : L("Curve (0)") } ?? "—")
+                    metricRow("Mouse acceleration", hid.mouseAcceleration.map { String(format: "%.3f", $0) } ?? "—")
+                    metricRow("Trackpad acceleration", hid.trackpadAcceleration.map { String(format: "%.3f", $0) } ?? "—")
+                }
+
+                Section("Scroll & glide") {
+                    metricRow("120Hz active half-steps", "\(m.resampledActiveFrames)")
+                    metricRow("120Hz momentum half-steps", "\(m.resampledMomentumFrames)")
+                    metricRow("Stop glide on touch", "\(m.stopOnTouchBrakes)")
+                    metricRow("Resting-finger horiz scroll", "\(m.restingHorizFrames)")
+                }
+
+                Section("Protection & gestures") {
+                    metricRow("Click anti-jitter", "\(m.clickJitterSwallowed)")
+                    metricRow("Pre-click scroll lock", "\(m.preClickScrollLocks)")
+                    metricRow("Pre-click pointer freeze", "\(m.preClickPointerFreezes)")
+                    metricRow("Edge grip rejected frames", "\(m.edgeOnlySuppressedFrames)")
+                    metricRow("3-finger middle (click / tap)", "\(m.threeFingerMiddleConverted) / \(m.threeFingerMiddleTaps)")
+                    metricRow("Browser gestures fired", "\(m.browserGesturesFired)")
+                    metricRow("Total scroll events blocked", "\(m.totalEventsSwallowed)")
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
+
+            HStack {
+                Button("Reset counters") {
+                    monitor.resetCounters()
+                }
+                Spacer()
+                Button("Done") {
+                    isPresented = false
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 440, height: 520)
+        .onAppear { monitor.refresh() }
+        .onReceive(refreshTimer) { _ in monitor.refresh() }
+    }
+
+    private func metricRow(_ title: LocalizedStringKey, _ value: String) -> some View {
+        LabeledContent(title) {
+            Text(value)
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -726,7 +824,6 @@ private struct UnmanagedDeviceForm: View {
 
 private enum MagicMouseTab: String, CaseIterable, Identifiable {
     case basics
-    case tuning
     case gestures
     case grip
 
@@ -734,14 +831,13 @@ private enum MagicMouseTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .basics:   return L("Basics")
-        case .tuning:   return L("Tuning")
         case .gestures: return L("Gestures")
         case .grip:     return L("Grip")
         }
     }
 
     static var available: [MagicMouseTab] {
-        TapController.isSupported ? allCases : [.basics, .tuning]
+        TapController.isSupported ? allCases : [.basics]
     }
 }
 
@@ -782,8 +878,6 @@ private struct MagicMouseForm: View {
                 switch selectedTab.wrappedValue {
                 case .basics:
                     basicsContent
-                case .tuning:
-                    tuningContent
                 case .gestures:
                     gesturesContent
                 case .grip:
@@ -804,22 +898,19 @@ private struct MagicMouseForm: View {
         }
 
         Section("Pointer") {
-            ExplainedRow(caption: L("How far the pointer goes\nwhen you move the Magic Mouse.")) {
-                SliderRow("Tracking speed", value: $settings.magicMouseTrackingSpeed, in: -1...1,
-                          step: 0.25, from: "Slow", to: "Fast")
+            ExplainedRow(caption: L("How fast the Magic Mouse pointer moves.\nWorks in both linear and accelerated modes; trackpad stays untouched.")) {
+                SliderRow("Tracking speed", value: $settings.magicMouseAcceleration, in: 0.0...8.0, step: 0.25,
+                          reading: String(format: "%.2f", settings.magicMouseAcceleration))
             }
             ExplainedRow(caption: L("Linear cursor movement for precision.\nTrackpad acceleration stays untouched.")) {
                 Toggle("Disable pointer acceleration", isOn: $settings.disableMagicMouseAcceleration)
-            }
-            ExplainedRow(caption: L("Absorbs tiny hand wobble during a click\nso small buttons stay easy to hit.")) {
-                Toggle("Click anti-jitter", isOn: $settings.clickAntiJitter)
             }
         }
 
         Section("Scrolling") {
             ExplainedRow(preview: .blockWhileClick,
-                         caption: L("The page stays put while you click.")) {
-                Toggle("Don't scroll while clicking", isOn: $settings.blockScrollWhileClicked)
+                         caption: L("Automatically blocks scroll during clicks, absorbs click wobble,\nand filters side-edge grip grazes.")) {
+                Toggle("Smart click & palm protection", isOn: smartProtection)
             }
             ExplainedRow(preview: settings.blockHorizontalScroll ? .ignoreSideways : .straightLines,
                          caption: L("Straight lines: a swipe can't drift.\nUp and down only: no sideways at all.")) {
@@ -839,58 +930,13 @@ private struct MagicMouseForm: View {
             }
         }
 
-        TreatAsSection(settings: settings, device: device)
-    }
-
-    @ViewBuilder private var tuningContent: some View {
-        Section("Glide & Speed") {
-            ExplainedRow(preview: .momentum(on: settings.momentumEnabled),
-                         caption: L("On: the page glides after a swipe.\nOff: it stops when your finger does.")) {
-                Toggle("Keep gliding after a swipe", isOn: $settings.momentumEnabled)
-            }
-            if settings.momentumEnabled {
-                ExplainedRow(preview: .momentum(on: true),
-                             caption: L("How long the page keeps gliding\nafter your finger lifts.")) {
-                    SliderRow("Glide length", value: $settings.momentumDecay, in: 0...1, step: 0.05,
-                              reading: settings.momentumDecay <= 0.01 ? L("Off") : "\(Int((settings.momentumDecay * 100).rounded()))%")
-                }
-            }
-            if !settings.blockHorizontalScroll {
-                ExplainedRow(caption: L("Tames sensitive sideways scrolling\nwithout turning it off completely.")) {
-                    SliderRow("Horizontal scroll speed", value: $settings.horizontalScrollSpeed, in: 0.1...2.0, step: 0.05,
-                              reading: String(format: "%.2g×", settings.horizontalScrollSpeed))
-                }
-            }
-            ExplainedRow(caption: L("Flat: steady precision on fast flicks.\nBoost: fast flicks travel further.")) {
-                SliderRow("Scroll acceleration", value: $settings.scrollAcceleration, in: 0.5...2.0, step: 0.05,
-                          from: "Flat", to: "Boost")
-            }
-            ExplainedRow(caption: L("Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant.")) {
-                SliderRow("Low-speed smoothing", value: $settings.scrollSmoothing, in: 0.0...1.0, step: 0.05,
-                          reading: settings.scrollSmoothing <= 0.01 ? L("Off") : "\(Int((settings.scrollSmoothing * 100).rounded()))%")
-            }
-            ExplainedRow(caption: L("Splits uneven Bluetooth scroll packets\ninto steady 120Hz ProMotion cadence.")) {
-                Toggle("120Hz ProMotion resampling", isOn: $settings.proMotion120HzResampling)
-            }
-        }
-
-        if TapController.isSupported {
-            Section("Anti-drift & Protection") {
-                ExplainedRow(caption: L("Locks scrolling slightly before the click\nby sensing finger pressure buildup.")) {
-                    Toggle("Pre-click scroll lock", isOn: $settings.preClickScrollLock)
-                }
-                ExplainedRow(caption: L("Ignores thumb or finger grazes\non the thin side edges.")) {
-                    SliderRow("Edge grip rejection", value: $settings.edgeRejectionMargin, in: 0.0...0.15, step: 0.01,
-                              reading: settings.edgeRejectionMargin <= 0.005 ? L("Off") : "\(Int((settings.edgeRejectionMargin * 100).rounded()))%")
-                }
-            }
-        }
-
         Section {
             if showFineTuning { fineTuningRows }
         } header: {
             DisclosureHeader(isExpanded: $showFineTuning) { Text("Fine-tuning") }
         }
+
+        TreatAsSection(settings: settings, device: device)
     }
 
     @ViewBuilder private var gesturesContent: some View {
@@ -908,6 +954,24 @@ private struct MagicMouseForm: View {
                 Toggle("Live touch overlay", isOn: $settings.liveTouchOverlay)
             }
         }
+    }
+
+    /// Unified protection toggle: manages click-scroll blocking, pre-click lock/freeze,
+    /// click anti-jitter, and side-edge palm rejection as one adaptive safeguard.
+    private var smartProtection: Binding<Bool> {
+        Binding(
+            get: { settings.blockScrollWhileClicked },
+            set: { on in
+                settings.blockScrollWhileClicked = on
+                settings.preClickScrollLock = on
+                settings.preClickPointerFreeze = on
+                settings.clickAntiJitter = on
+                if on && settings.edgeRejectionMargin < 0.01 {
+                    settings.edgeRejectionMargin = 0.06
+                } else if !on {
+                    settings.edgeRejectionMargin = 0.0
+                }
+            })
     }
 
     /// Straight lines and up-and-down-only were two switches; they are one choice now.
@@ -1041,6 +1105,37 @@ private struct MagicMouseForm: View {
     /// The sliders, and the rarer second way to drag. Each slider only shows while the switch
     /// it tunes is on.
     @ViewBuilder private var fineTuningRows: some View {
+        ExplainedRow(preview: .momentum(on: settings.momentumEnabled),
+                     caption: L("On: the page glides after a swipe.\nOff: it stops when your finger does.")) {
+            Toggle("Keep gliding after a swipe", isOn: $settings.momentumEnabled)
+        }
+        if settings.momentumEnabled {
+            ExplainedRow(preview: .momentum(on: true),
+                         caption: L("How long the page keeps gliding\nafter your finger lifts.")) {
+                SliderRow("Glide length", value: $settings.momentumDecay, in: 0...1, step: 0.05,
+                          reading: settings.momentumDecay <= 0.01 ? L("Off") : "\(Int((settings.momentumDecay * 100).rounded()))%")
+            }
+        }
+        if !settings.blockHorizontalScroll {
+            ExplainedRow(caption: L("Tames sensitive sideways scrolling\nwithout turning it off completely.")) {
+                SliderRow("Horizontal scroll speed", value: $settings.horizontalScrollSpeed, in: 0.1...2.0, step: 0.05,
+                          reading: String(format: "%.2g×", settings.horizontalScrollSpeed))
+            }
+        }
+        ExplainedRow(caption: L("Flat: steady precision on fast flicks.\nBoost: fast flicks travel further.")) {
+            SliderRow("Scroll acceleration", value: $settings.scrollAcceleration, in: 0.5...2.0, step: 0.05,
+                      from: "Flat", to: "Boost")
+        }
+        ExplainedRow(caption: L("Smooths micro-jitter when scrolling slowly.\nFast flicks stay instant.")) {
+            SliderRow("Low-speed smoothing", value: $settings.scrollSmoothing, in: 0.0...1.0, step: 0.05,
+                      reading: settings.scrollSmoothing <= 0.01 ? L("Off") : "\(Int((settings.scrollSmoothing * 100).rounded()))%")
+        }
+        if TapController.isSupported {
+            ExplainedRow(caption: L("Ignores thumb or finger grazes\non the thin side edges.")) {
+                SliderRow("Edge grip rejection", value: $settings.edgeRejectionMargin, in: 0.0...0.15, step: 0.01,
+                          reading: settings.edgeRejectionMargin <= 0.005 ? L("Off") : "\(Int((settings.edgeRejectionMargin * 100).rounded()))%")
+            }
+        }
         if settings.blockScrollWhileClicked {
             ExplainedRow(preview: .settleAfterRelease,
                          caption: L("A short pause after you let go,\nso a lifting finger can't scroll.")) {

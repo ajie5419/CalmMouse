@@ -20,26 +20,37 @@ final class PointerSpeedController {
         let conformsTo: @convention(c) (Service, UInt32, UInt32) -> Bool
         let copyProperty: @convention(c) (Service, CFString) -> Unmanaged<CFTypeRef>?
         let setProperty: @convention(c) (Service, CFString, CFTypeRef) -> Bool
+        let clientCopyProperty: @convention(c) (Client, CFString) -> Unmanaged<CFTypeRef>?
+        let clientSetProperty: @convention(c) (Client, CFString, CFTypeRef) -> Bool
         let registerMatching: @convention(c) (Client, MatchCallback, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
         let schedule: @convention(c) (Client, DispatchQueue) -> Void
     }
 
     private static let resolutionKey = "HIDPointerResolution" as CFString
-    /// macOS per-device pointer acceleration (16.16 fixed-point). -65536 (-1.0) disables acceleration (linear).
-    private static let accelerationKey = "HIDPointerAcceleration" as CFString
-    private static let linearAccelerationValue: Int32 = -65536
+    /// macOS client-level mouse acceleration keys (separate from `HIDTrackpadAcceleration`, so
+    /// trackpad acceleration is never affected).
+    private static let mouseAccelerationKey = "HIDMouseAcceleration" as CFString
+    private static let linearScalingKey = "HIDUseLinearScalingMouseAcceleration" as CFString
+    private static let trackpadAccelerationKey = "HIDTrackpadAcceleration" as CFString
     private static let genericDesktop: UInt32 = 0x01
     private static let mouseUsage: UInt32 = 0x02
 
     private var api: API?
     private var client: Client?
-    /// Saved original HIDPointerAcceleration per device key so disabling linear mode restores it.
-    private var originalAccelerations: [String: NSNumber] = [:]
+    /// Saved original system values so pausing or quitting mosE restores them verbatim.
+    private var originalLinearScaling: CFTypeRef?
+    private var originalMouseAcceleration: CFTypeRef?
+    /// Most recent read-back verification result from `apply()`.
+    private(set) var lastVerified = true
+    private(set) var lastVerificationNote = "verified"
 
     /// nil for a mouse kind whose speed has never been chosen: it is left completely alone.
     var magicMouseSpeed: Double?
-    /// When true (and enabled), disables macOS pointer acceleration for the Magic Mouse only.
+    /// When true (and enabled), switches mouse movement to linear mode (trackpad untouched).
     var disableMagicMouseAcceleration = false
+    /// Optional custom mouse acceleration strength (0.0...3.0) when linear mode is off.
+    /// nil leaves macOS's existing `HIDMouseAcceleration` untouched.
+    var magicMouseAcceleration: Double?
     var mouseType: MouseTypeSetting = .automatic
     /// Each device's own speed and Treat as.
     var devices = DeviceSettingsIndex()
@@ -65,6 +76,8 @@ final class PointerSpeedController {
             let conformsTo = sym("IOHIDServiceClientConformsTo", as: (@convention(c) (Service, UInt32, UInt32) -> Bool).self),
             let copyProperty = sym("IOHIDServiceClientCopyProperty", as: (@convention(c) (Service, CFString) -> Unmanaged<CFTypeRef>?).self),
             let setProperty = sym("IOHIDServiceClientSetProperty", as: (@convention(c) (Service, CFString, CFTypeRef) -> Bool).self),
+            let clientCopyProperty = sym("IOHIDEventSystemClientCopyProperty", as: (@convention(c) (Client, CFString) -> Unmanaged<CFTypeRef>?).self),
+            let clientSetProperty = sym("IOHIDEventSystemClientSetProperty", as: (@convention(c) (Client, CFString, CFTypeRef) -> Bool).self),
             let registerMatching = sym("IOHIDEventSystemClientRegisterDeviceMatchingCallback", as: (@convention(c) (Client, MatchCallback, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void).self),
             let schedule = sym("IOHIDEventSystemClientScheduleWithDispatchQueue", as: (@convention(c) (Client, DispatchQueue) -> Void).self),
             let client = create(kCFAllocatorDefault)
@@ -72,6 +85,7 @@ final class PointerSpeedController {
 
         self.api = API(setMatching: setMatching, copyServices: copyServices, conformsTo: conformsTo,
                        copyProperty: copyProperty, setProperty: setProperty,
+                       clientCopyProperty: clientCopyProperty, clientSetProperty: clientSetProperty,
                        registerMatching: registerMatching, schedule: schedule)
         self.client = client
 
@@ -125,7 +139,13 @@ final class PointerSpeedController {
         guard let api, let client,
               let services = api.copyServices(client)?.takeRetainedValue() as? [AnyObject] else { return }
         var writes: [String] = []
-        defer { lastWrites = writes }
+        var mismatches: [String] = []
+        defer {
+            lastWrites = writes
+            lastVerified = mismatches.isEmpty
+            lastVerificationNote = mismatches.isEmpty ? "verified" : "mismatch: " + mismatches.joined(separator: ", ")
+        }
+        var hasManagedMagic = false
         for object in services {
             let service = UnsafeRawPointer(Unmanaged.passUnretained(object).toOpaque())
             guard api.conformsTo(service, Self.genericDesktop, Self.mouseUsage) else { continue }
@@ -143,29 +163,81 @@ final class PointerSpeedController {
             let identity = PointerIdentity(isMagicMouse: info.isMagicMouse, isTrackpad: info.isTrackpad, isMouse: true)
             let effectiveType = devices.typeOverride(key: info.settingsKey, name: info.product) ?? mouseType
             let isManagedMagic = MouseClassifier.kind(of: identity, event: .button, setting: effectiveType) == .magicMouse
+            if isManagedMagic { hasManagedMagic = true }
+        }
 
-            if let speed = Self.speed(forService: info, legacyType: mouseType, devices: devices,
-                                      enabled: enabled, magicMouse: magicMouseSpeed) {
-                let resolution = TrackingSpeed.resolution(forSpeed: speed)
-                let accepted = api.setProperty(service, Self.resolutionKey, resolution as CFNumber)
-                writes.append("\(info.product): \(resolution >> 16) DPI \(accepted ? "accepted" : "refused")")
+        // Client-level mouse tracking speed & acceleration (separate from HIDTrackpadAcceleration).
+        // `HIDMouseAcceleration` scales pointer speed in both accelerated AND linear modes, whereas
+        // `HIDPointerResolution` on USB-C Magic Mouse is read-only (locked at 1596 DPI) on macOS 26+.
+        if hasManagedMagic && enabled {
+            if originalLinearScaling == nil {
+                originalLinearScaling = api.clientCopyProperty(client, Self.linearScalingKey)?.takeRetainedValue()
+            }
+            if originalMouseAcceleration == nil {
+                originalMouseAcceleration = api.clientCopyProperty(client, Self.mouseAccelerationKey)?.takeRetainedValue()
             }
 
-            if isManagedMagic {
-                let wantLinear = enabled && disableMagicMouseAcceleration
-                if wantLinear {
-                    if originalAccelerations[info.settingsKey] == nil,
-                       let current = property("HIDPointerAcceleration") as? NSNumber,
-                       current.int32Value != Self.linearAccelerationValue {
-                        originalAccelerations[info.settingsKey] = current
-                    }
-                    let accepted = api.setProperty(service, Self.accelerationKey, Self.linearAccelerationValue as CFNumber)
-                    writes.append("\(info.product): linear accel \(accepted ? "accepted" : "refused")")
-                } else if let original = originalAccelerations.removeValue(forKey: info.settingsKey) {
-                    let accepted = api.setProperty(service, Self.accelerationKey, original)
-                    writes.append("\(info.product): restore accel \(accepted ? "accepted" : "refused")")
+            let wantLin = disableMagicMouseAcceleration ? 1 : 0
+            let linOK = api.clientSetProperty(client, Self.linearScalingKey, (wantLin as NSNumber))
+            let readLin = (api.clientCopyProperty(client, Self.linearScalingKey)?.takeRetainedValue() as? NSNumber)?.intValue
+            let linMatched = linOK && readLin == wantLin
+            if !linMatched { mismatches.append("linear(want \(wantLin), got \(readLin.map(String.init) ?? "nil"))") }
+            writes.append("Pointer mode: \(disableMagicMouseAcceleration ? "linear" : "accelerated") \(linMatched ? "verified" : "MISMATCH")")
+
+            if let speed = magicMouseAcceleration {
+                let clamped = min(max(speed, 0.0), 8.0)
+                let fixed = Int32((clamped * 65536.0).rounded())
+                let accOK = api.clientSetProperty(client, Self.mouseAccelerationKey, (fixed as NSNumber))
+                let readAcc = (api.clientCopyProperty(client, Self.mouseAccelerationKey)?.takeRetainedValue() as? NSNumber)?.int32Value
+                let accMatched = accOK && readAcc == fixed
+                if !accMatched {
+                    mismatches.append(String(format: "speed(want %.2f, got %@)", clamped, readAcc.map { String(format: "%.2f", Double($0) / 65536.0) } ?? "nil"))
+                }
+                writes.append(String(format: "Tracking speed: %.2f %@", clamped, accMatched ? "verified" : "MISMATCH"))
+            }
+        } else {
+            if let origLin = originalLinearScaling {
+                _ = api.clientSetProperty(client, Self.linearScalingKey, origLin)
+                originalLinearScaling = nil
+            }
+            if let origAcc = originalMouseAcceleration {
+                _ = api.clientSetProperty(client, Self.mouseAccelerationKey, origAcc)
+                originalMouseAcceleration = nil
+            }
+        }
+    }
+
+    /// Reads the actual live HID values straight from macOS IOHIDEventSystem for quantitative verification.
+    func readLiveHIDState() -> LiveHIDState {
+        guard let api, let client else { return .unavailable }
+        var dpi: Int?
+        if let services = api.copyServices(client)?.takeRetainedValue() as? [AnyObject] {
+            for object in services {
+                let service = UnsafeRawPointer(Unmanaged.passUnretained(object).toOpaque())
+                guard api.conformsTo(service, Self.genericDesktop, Self.mouseUsage) else { continue }
+                let builtIn = (api.copyProperty(service, "Built-In" as CFString)?.takeRetainedValue() as? Bool) ?? false
+                let prod = (api.copyProperty(service, "Product" as CFString)?.takeRetainedValue() as? String) ?? ""
+                let vid = (api.copyProperty(service, "VendorID" as CFString)?.takeRetainedValue() as? Int) ?? 0
+                let pid = (api.copyProperty(service, "ProductID" as CFString)?.takeRetainedValue() as? Int) ?? 0
+                let usages = DeviceIdentifier.usages(fromPairs: api.copyProperty(service, "DeviceUsagePairs" as CFString)?.takeRetainedValue())
+                let info = DeviceIdentifier.DeviceInfo(product: prod, vendorID: vid, productID: pid, transport: "", builtIn: builtIn, usages: usages)
+                guard !info.isTrackpad, info.isMagicMouse else { continue }
+                if let raw = (api.copyProperty(service, Self.resolutionKey)?.takeRetainedValue() as? NSNumber)?.intValue {
+                    dpi = raw >> 16
+                    break
                 }
             }
         }
+        let linNum = (api.clientCopyProperty(client, Self.linearScalingKey)?.takeRetainedValue() as? NSNumber)?.intValue
+        let accNum = (api.clientCopyProperty(client, Self.mouseAccelerationKey)?.takeRetainedValue() as? NSNumber)?.int32Value
+        let tpNum = (api.clientCopyProperty(client, Self.trackpadAccelerationKey)?.takeRetainedValue() as? NSNumber)?.int32Value
+        return LiveHIDState(
+            magicMouseDPI: dpi,
+            linearScaling: linNum.map { $0 != 0 },
+            mouseAcceleration: accNum.map { (Double($0) / 65536.0 * 1000).rounded() / 1000 },
+            trackpadAcceleration: tpNum.map { (Double($0) / 65536.0 * 1000).rounded() / 1000 },
+            verified: lastVerified,
+            verificationNote: lastVerificationNote
+        )
     }
 }
