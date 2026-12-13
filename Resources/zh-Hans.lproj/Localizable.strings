@@ -378,4 +378,7 @@
 "Smart click & palm protection" = "智能防误触保护";
 "Automatically blocks scroll during clicks, absorbs click wobble,\nand filters side-edge grip grazes." = "自动在点击前后锁滚动、吸收点击手抖，\n并结合握姿过滤侧边边缘误触。";
 "How fast the Magic Mouse pointer moves.\nWorks in both linear and accelerated modes; trackpad stays untouched." = "调节妙控鼠标指针移动速度，\n线性和加速模式均生效，不影响触控板。";
+"App Switcher" = "应用切换";
+"Single-finger circle (radial wheel)" = "单指画圈切应用（圆形转盘）";
+"Draw a circle with one finger to open the radial wheel.\nKeep circling to pick an app, lift to switch." = "单指画圈在指针旁唤出毛玻璃圆形转盘，\n顺/逆时针继续画圈选应用，松手即切换。";
 "Reset counters" = "清零计数";

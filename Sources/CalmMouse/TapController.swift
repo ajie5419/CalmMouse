@@ -21,6 +21,7 @@ final class TapController {
 
     private let recognizer: TapRecognizer
     let gestures: GestureRecognizer
+    let circleGesture = CircleGestureRecognizer()
     let preClick = PreClickDetector()
     let restingHorizontalScroll = RestingFingerHorizontalScroll()
     let edgeRejection = EdgeRejectionFilter()
@@ -60,21 +61,15 @@ final class TapController {
     private let armWindow: TimeInterval = 0.6
     /// Cursor samples for the "is the mouse moving" signal fed to the recognizer.
     private var lastCursorPosition: CGPoint?
-    /// Cached macOS Natural Scrolling preference (refreshed every 5s instead of 90x/sec).
-    private var cachedNaturalScroll: Bool = true
-    private var lastNaturalScrollCheck: TimeInterval = -.infinity
-    /// Smoothing & momentum coast state for synthetic resting-finger horizontal scroll.
-    private var synthSmoothX: Double = 0
-    private var synthSmoothInit = false
-    private var synthLastAt: TimeInterval = 0
-    private var synthVelocityX: Double = 0
-    private var synthCoastTimer: Timer?
-    private var synthCoastVelocity: Double = 0
-    private var synthCoastLastAt: TimeInterval = 0
-    private var synthCoastBegan = false
-    private var synthCoastBaseTouchCount = 0
-    private var synthGestureOpen = false
-    private var synthSubpixelRemX: Double = 0
+    /// Dedicated engine for resting-finger synthetic horizontal scrolling + 120Hz coasting.
+    private let horizontalScroller = SyntheticHorizontalScroller()
+    /// Cached CGEventSource for synthetic mouse/keyboard posts (avoids per-event IPC).
+    private lazy var syntheticEventSource: CGEventSource? = {
+        let s = CGEventSource(stateID: .combinedSessionState)
+        s?.userData = Self.syntheticTag
+        s?.localEventsSuppressionInterval = 0
+        return s
+    }()
     /// Tracks whether the previous Multitouch C callback was empty so idle frames skip main-queue hops.
     fileprivate var lastCallbackWasEmpty = true
 
@@ -82,14 +77,14 @@ final class TapController {
     private(set) var rightTapsPosted = 0
     private(set) var middleTapsPosted = 0
     private(set) var dragsPosted = 0
-    private(set) var restingHorizFrames = 0
+    var restingHorizFrames: Int { horizontalScroller.framesEmitted }
     private(set) var preClickScrollLocks = 0
     private(set) var edgeOnlySuppressedFrames = 0
     private(set) var browserGesturesFired = 0
 
     func resetMetrics() {
         middleTapsPosted = 0
-        restingHorizFrames = 0
+        horizontalScroller.resetMetrics()
         preClickScrollLocks = 0
         edgeOnlySuppressedFrames = 0
         browserGesturesFired = 0
@@ -100,6 +95,8 @@ final class TapController {
     var onDragPressChanged: ((Int64?) -> Void)?
     /// Fired whenever two-finger vertical swipe suppression state changes.
     var onTwoFingerSwipeSuppressChanged: ((Bool) -> Void)?
+    /// Fired whenever single-finger circle scroll suppression state changes.
+    var onCircleScrollSuppressChanged: ((Bool) -> Void)?
     /// Fired right after a browser gesture triggers, so trailing scroll momentum is suppressed.
     var onBrowserGestureFired: (() -> Void)?
     /// Fired when a fingertip contact-size surge signals an imminent physical press.
@@ -113,7 +110,10 @@ final class TapController {
     /// Fired whenever the raw touch count changes (used to keep EventTap's 3-finger click flag atomic).
     var onActiveTouchCountChanged: ((Int) -> Void)?
     private var lastTwoFingerSwipeSuppress = false
+    private var lastCircleScrollSuppress = false
     private var lastEdgeOnly = false
+    private var circleWatchdog: Timer?
+    private var lastCircleFrameAt: TimeInterval = 0
     var isListening: Bool { !devices.isEmpty }
     static var isSupported: Bool { Multitouch.isAvailable }
 
@@ -134,6 +134,9 @@ final class TapController {
         self.gestures = gestures
         self.gestures.onDoubleTapRejected = { reason in
             Diagnostics.record(.gesture, "2-finger tap ignored: \(reason)")
+        }
+        self.horizontalScroller.onScrollActivity = { [weak self] mag, t in
+            self?.scrollActivity(deltaMagnitude: mag, at: t)
         }
         TapController.shared = self
     }
@@ -159,8 +162,14 @@ final class TapController {
         endDragIfActive()
         recognizer.reset()
         gestures.reset()
+        _ = circleGesture.reset()
+        cancelCircleSwitcher()
+        if lastCircleScrollSuppress {
+            lastCircleScrollSuppress = false
+            onCircleScrollSuppressChanged?(false)
+        }
         restingHorizontalScroll.reset()
-        stopSyntheticCoast(sendEnd: true)
+        horizontalScroller.resetState()
         edgeRejection.reset()
         preClick.reset()
         if lastEdgeOnly {
@@ -177,11 +186,16 @@ final class TapController {
         endDragIfActive()
         recognizer.reset()
         gestures.reset()
+        _ = circleGesture.reset()
+        cancelCircleSwitcher()
+        if lastCircleScrollSuppress {
+            lastCircleScrollSuppress = false
+            onCircleScrollSuppressChanged?(false)
+        }
         restingHorizontalScroll.reset()
-        stopSyntheticCoast(sendEnd: true)
+        horizontalScroller.resetState()
         edgeRejection.reset()
         preClick.reset()
-        synthGestureOpen = false
         if lastEdgeOnly {
             lastEdgeOnly = false
             onEdgeOnlyTouchChanged?(false)
@@ -220,8 +234,10 @@ final class TapController {
             endDragIfActive()
             recognizer.reset()
             gestures.reset()
+            _ = circleGesture.reset()
+            cancelCircleSwitcher()
             restingHorizontalScroll.reset()
-            stopSyntheticCoast(sendEnd: true)
+            horizontalScroller.resetState()
             edgeRejection.reset()
             preClick.reset()
             if lastEdgeOnly {
@@ -234,7 +250,13 @@ final class TapController {
     // MARK: Context from the event tap (main thread)
 
     func physicalButton(isDown: Bool, at t: TimeInterval) {
-        if isDown { stopSyntheticCoast(sendEnd: true) }
+        if isDown {
+            horizontalScroller.stopCoast(sendEnd: true)
+            _ = circleGesture.physicalButton(isDown: true)
+            cancelCircleSwitcher()
+        } else {
+            _ = circleGesture.physicalButton(isDown: false)
+        }
         gestures.physicalButton(isDown: isDown, at: t)
         restingHorizontalScroll.physicalButton(isDown: isDown)
         handle(recognizer.physicalButton(isDown: isDown, at: t))
@@ -257,13 +279,7 @@ final class TapController {
             touchesSeen += touches.count
             lastRawTouches = touches
             // Stop synthetic horizontal momentum coast immediately if a new finger lands.
-            if synthCoastTimer != nil {
-                if touches.count < synthCoastBaseTouchCount {
-                    synthCoastBaseTouchCount = touches.count
-                } else if touches.count > synthCoastBaseTouchCount {
-                    stopSyntheticCoast(sendEnd: true)
-                }
-            }
+            horizontalScroller.handleTouchCount(touches.count)
             LiveTouchMonitor.shared.update(touches: touches, at: t)
             onRawTouchFrame?(touches, t)
 
@@ -293,7 +309,8 @@ final class TapController {
 
             let wantsDoubleTapCursor = gestures.config.enabled && gestures.config.twoFingerDoubleTap != .none && touches.count == 2
             let needsCursor = recognizer.config.enabled || recognizer.dragActive || wantsDoubleTapCursor
-            let cursor: CGPoint? = needsCursor ? CGEvent(source: nil)?.location : nil
+            // NSEvent.mouseLocation reads shared memory with zero WindowServer IPC (~10x faster than CGEvent(source: nil)).
+            let cursor: CGPoint? = needsCursor ? NSEvent.mouseLocation : nil
             let cursorMoving: Bool
             let cursorMovingHard: Bool
             if let cursor, let last = lastCursorPosition {
@@ -318,6 +335,21 @@ final class TapController {
             }
             for action in gestures.handleFrame(rawTouches: touches, activeTouches: activeTouches, at: t, cursorMoving: cursorMovingHard) {
                 performBrowserGesture(action)
+            }
+            if RadialAppSwitcher.shared.isVisible {
+                lastCircleFrameAt = t
+                RadialAppSwitcher.shared.updateCursor(NSEvent.mouseLocation)
+            }
+            // Once the radial wheel is open, feed raw touches so sweeping near the mouse rim never
+            // gets dropped by EdgeRejectionFilter and prematurely commits while the finger is down.
+            let circleInput = circleGesture.isWheelActive ? touches : activeTouches
+            if let circleEvent = circleGesture.handleFrame(circleInput, at: t) {
+                handleCircleWheel(circleEvent)
+            }
+            let circleSuppress = circleGesture.isSuppressingScroll
+            if circleSuppress != lastCircleScrollSuppress {
+                lastCircleScrollSuppress = circleSuppress
+                onCircleScrollSuppressChanged?(circleSuppress)
             }
             let suppressing = gestures.isTwoFingerVerticalSwiping
             if suppressing != lastTwoFingerSwipeSuppress {
@@ -355,7 +387,7 @@ final class TapController {
                 postMiddleClick()
             case .dragBegan:
                 // Arm only. The press is posted by driveArmedDrag when the cursor moves.
-                armCursorPosition = CGEvent(source: nil)?.location
+                armCursorPosition = NSEvent.mouseLocation
                 armedAt = MachTime.now()
             case .dragEnded:
                 if dragClickState != nil {
@@ -404,13 +436,7 @@ final class TapController {
 
     private func mouseEvent(_ type: CGEventType, at location: CGPoint, clickState: Int64,
                             button: CGMouseButton = .left) -> CGEvent? {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        source?.userData = Self.syntheticTag
-        // By default macOS suppresses local hardware events for 250 ms after a synthetic post —
-        // that reads as stutter right when a drag starts. We're augmenting the mouse, not
-        // fighting it: never suppress.
-        source?.localEventsSuppressionInterval = 0
-        let event = CGEvent(mouseEventSource: source, mouseType: type,
+        let event = CGEvent(mouseEventSource: syntheticEventSource, mouseType: type,
                             mouseCursorPosition: location, mouseButton: button)
         event?.setIntegerValueField(.mouseEventClickState, value: clickState)
         return event
@@ -461,158 +487,15 @@ final class TapController {
                                        acceleration: Double = 1.0,
                                        reverse: Bool, smoothing: Double = 0.0,
                                        momentumDecay: Double = 0.0) {
-        let now = MachTime.now()
-        if now - lastNaturalScrollCheck >= 5.0 {
-            lastNaturalScrollCheck = now
-            cachedNaturalScroll = (CFPreferencesCopyAppValue(
-                "com.apple.swipescrolldirection" as CFString,
-                kCFPreferencesAnyApplication
-            ) as? Bool) ?? true
-        }
-        let sign: Double = (cachedNaturalScroll ? 1.0 : -1.0) * (reverse ? -1.0 : 1.0)
-        let pointsPerUnit = 520.0
-
-        @inline(__always)
-        func applyAccel(_ raw: Double) -> Double {
-            guard abs(acceleration - 1.0) > 1e-6 else { return raw }
-            let mag = abs(raw)
-            guard mag > 0 else { return raw }
-            let factor = min(max(pow(max(mag, 0.5) / 10.0, acceleration - 1.0), 0.25), 4.0)
-            return raw * factor
-        }
-
-        switch output {
-        case .began(let dx):
-            stopSyntheticCoast(sendEnd: true)
-            let rawX = applyAccel(dx * pointsPerUnit * scale * sign)
-            synthSmoothX = rawX
-            synthSmoothInit = true
-            synthLastAt = now
-            synthVelocityX = 0
-            synthGestureOpen = true
-            Diagnostics.record(.scroll, "resting-finger horizontal scroll began")
-            // Emit `.mayBegin` (128) right before `.began` (1) so macOS browsers (Safari/Chrome/Firefox)
-            // recognize resting-finger horizontal swipes for native Back/Forward edge navigation too.
-            emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 128, momentumPhase: 0)
-            emitSyntheticHorizontalEvent(pointX: rawX, scrollPhase: 1, momentumPhase: 0)
-
-        case .changed(let dx):
-            let rawX = applyAccel(dx * pointsPerUnit * scale * sign)
-            let dt = max(now - synthLastAt, 0.004)
-            synthLastAt = now
-
-            var outX = rawX
-            if smoothing > 0.01 && synthSmoothInit {
-                let mag = abs(rawX)
-                let speedFactor = max(0.0, min(1.0, (18.0 - mag) / 14.0))
-                let w = min(max(smoothing, 0.0), 1.0) * 0.65 * speedFactor
-                let alpha = 1.0 - w
-                synthSmoothX = alpha * rawX + w * synthSmoothX
-                outX = synthSmoothX
-            } else {
-                synthSmoothX = rawX
-                synthSmoothInit = true
-            }
-
-            let instVel = outX / dt
-            synthVelocityX = synthVelocityX * 0.55 + instVel * 0.45
-            if abs(outX) < 0.05 { return }
-            if abs(outX) >= 2.0 {
-                scrollActivity(deltaMagnitude: abs(outX), at: now)
-            }
-            emitSyntheticHorizontalEvent(pointX: outX, scrollPhase: 2, momentumPhase: 0)
-
-        case .ended:
-            guard synthGestureOpen else { return }
-            synthGestureOpen = false
-            emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 4, momentumPhase: 0)
-            synthSmoothInit = false
-            // Start gentle momentum coast if the user flicked fast enough and momentum is enabled.
-            if momentumDecay > 0.05 && abs(synthVelocityX) > 120.0 && (now - synthLastAt) < 0.06 {
-                startSyntheticCoast(initialVelocity: synthVelocityX, decay: momentumDecay)
-            }
-            synthVelocityX = 0
-        }
-    }
-
-    private func startSyntheticCoast(initialVelocity: Double, decay: Double) {
-        stopSyntheticCoast(sendEnd: false)
-        // 120Hz ProMotion-grade coasting with true dt-based exponential decay so glide speed
-        // is rock-steady regardless of timer jitter.
-        let tick = 1.0 / 120.0
-        let lambda = 13.5 - min(max(decay, 0.0), 1.0) * 10.0 // 3.5/s (long glide) ... 13.5/s (short)
-        synthCoastVelocity = initialVelocity // pt/s
-        synthCoastLastAt = MachTime.now()
-        synthCoastBegan = false
-        synthCoastBaseTouchCount = lastRawTouches.count
-        synthSubpixelRemX = 0
-        let timer = Timer(timeInterval: tick, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let now = MachTime.now()
-            let dt = min(max(now - self.synthCoastLastAt, 0.002), 0.04)
-            self.synthCoastLastAt = now
-            let stepX = self.synthCoastVelocity * dt
-            if abs(self.synthCoastVelocity) < 18.0 {
-                self.stopSyntheticCoast(sendEnd: true)
-                return
-            }
-            let phase: Int64 = self.synthCoastBegan ? 2 : 1
-            self.synthCoastBegan = true
-            self.emitSyntheticHorizontalEvent(pointX: stepX, scrollPhase: 0, momentumPhase: phase)
-            self.synthCoastVelocity *= exp(-lambda * dt)
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        synthCoastTimer = timer
-    }
-
-    private func stopSyntheticCoast(sendEnd: Bool) {
-        guard let timer = synthCoastTimer else { return }
-        timer.invalidate()
-        synthCoastTimer = nil
-        synthSubpixelRemX = 0
-        if sendEnd && synthCoastBegan {
-            emitSyntheticHorizontalEvent(pointX: 0, scrollPhase: 0, momentumPhase: 3)
-        }
-        synthCoastBegan = false
-        synthCoastVelocity = 0
-    }
-
-    private func emitSyntheticHorizontalEvent(pointX: Double, scrollPhase: Int64, momentumPhase: Int64) {
-        let emitIntX: Int64
-        if scrollPhase == 4 || momentumPhase == 3 {
-            synthSubpixelRemX = 0
-            emitIntX = 0
-        } else if pointX != 0 {
-            let total = pointX + synthSubpixelRemX
-            let rounded = total.rounded()
-            synthSubpixelRemX = total - rounded
-            emitIntX = Int64(rounded)
-        } else {
-            emitIntX = 0
-        }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        source?.localEventsSuppressionInterval = 0
-        guard let event = CGEvent(
-            scrollWheelEvent2Source: source,
-            units: .pixel,
-            wheelCount: 2,
-            wheel1: 0,
-            wheel2: 0,
-            wheel3: 0
-        ) else { return }
-        event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticScrollTag)
-        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        if let invertedField = CGEventField(rawValue: 137) {
-            event.setIntegerValueField(invertedField, value: cachedNaturalScroll ? 1 : 0)
-        }
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
-        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
-        // Line delta first (setting it overwrites point/fixed deltas), then point and fixed (point / 10).
-        event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64((pointX / 10.0).rounded()))
-        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: emitIntX)
-        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: pointX / 10.0)
-        event.post(tap: .cghidEventTap)
-        if emitIntX != 0 { restingHorizFrames += 1 }
+        horizontalScroller.post(
+            output,
+            scale: scale,
+            acceleration: acceleration,
+            reverse: reverse,
+            smoothing: smoothing,
+            momentumDecay: momentumDecay,
+            currentTouchCount: lastRawTouches.count
+        )
     }
 
     private func performBrowserGesture(_ action: BrowserGestureAction) {
@@ -646,6 +529,59 @@ final class TapController {
         onBrowserGestureFired?()
         log.info("browser gesture → \(action.rawValue)")
         Diagnostics.record(.gesture, "browser gesture -> \(action.rawValue)")
+    }
+
+    // MARK: Single-finger circle radial app switcher
+
+    private func handleCircleWheel(_ event: CircleWheelEvent) {
+        switch event {
+        case .began(let clockwise):
+            RadialAppSwitcher.shared.begin(clockwise: clockwise)
+            lastCircleFrameAt = MachTime.now()
+            startCircleWatchdog()
+            browserGesturesFired += 1
+            log.info("radial app switcher began (\(clockwise ? "CW" : "CCW"))")
+            Diagnostics.record(.gesture, "radial app switcher began (\(clockwise ? "CW" : "CCW"))")
+
+        case .rotate(let clockwiseRadians):
+            guard RadialAppSwitcher.shared.isVisible else { return }
+            lastCircleFrameAt = MachTime.now()
+            RadialAppSwitcher.shared.rotate(clockwiseRadians: clockwiseRadians)
+
+        case .ended:
+            circleWatchdog?.invalidate()
+            circleWatchdog = nil
+            RadialAppSwitcher.shared.commit()
+            onBrowserGestureFired?()
+            Diagnostics.record(.gesture, "radial app switcher committed")
+        }
+    }
+
+    private func startCircleWatchdog() {
+        guard circleWatchdog == nil else { return }
+        // Single 1Hz safety timer (zero per-frame Timer churn) that only dismisses after 6s
+        // of total Multitouch silence (e.g. Bluetooth disconnect).
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard RadialAppSwitcher.shared.isVisible else {
+                self.circleWatchdog?.invalidate()
+                self.circleWatchdog = nil
+                return
+            }
+            if MachTime.now() - self.lastCircleFrameAt >= 6.0 {
+                self.cancelCircleSwitcher()
+                _ = self.circleGesture.reset()
+                Diagnostics.record(.gesture, "radial app switcher watchdog dismissed")
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        circleWatchdog = timer
+    }
+
+    private func cancelCircleSwitcher() {
+        circleWatchdog?.invalidate()
+        circleWatchdog = nil
+        RadialAppSwitcher.shared.cancel()
     }
 
     private func postRightClick() {

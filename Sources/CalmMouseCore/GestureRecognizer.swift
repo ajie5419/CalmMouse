@@ -108,10 +108,11 @@ public final class GestureRecognizer {
     private var lastScrollAt: TimeInterval = -.infinity
     private var cooldownUntil: TimeInterval = -.infinity
 
-    // Two-finger tap tracking
+    // Two-finger tap tracking (inline 2-finger slots — zero heap allocations on 90Hz hot path)
     private var twoActive = false
     private var twoStartTime: TimeInterval = 0
-    private var twoOrigins: [Int: (x: Double, y: Double)] = [:]
+    private var twoID0: Int = 0, twoOrig0X: Double = 0, twoOrig0Y: Double = 0
+    private var twoID1: Int = 0, twoOrig1X: Double = 0, twoOrig1Y: Double = 0
     private var twoInvalidated = false
     private var prevTouchCount = 0
     private var firstFingerID: Int?
@@ -120,11 +121,11 @@ public final class GestureRecognizer {
     private var lastTapCentroidX: Double = 0
     private var lastTapCentroidY: Double = 0
 
-    // Two-finger vertical swipe tracking (per-finger origins so a resting finger + 1 scrolling
-    // finger is never mistaken for a two-finger swipe).
+    // Two-finger vertical swipe tracking (inline 2-finger slots — zero heap allocations)
     private var twoSwipeActive = false
     private var twoSwipeStartTime: TimeInterval = 0
-    private var twoSwipeOrigins: [Int: (x: Double, y: Double)] = [:]
+    private var swipeID0: Int = 0, swipeOrig0X: Double = 0, swipeOrig0Y: Double = 0
+    private var swipeID1: Int = 0, swipeOrig1X: Double = 0, swipeOrig1Y: Double = 0
     private var twoSwipeFired = false
     /// True only while BOTH fingers are actively moving vertically together in the same direction.
     public private(set) var isTwoFingerVerticalSwiping = false
@@ -159,14 +160,12 @@ public final class GestureRecognizer {
         buttonIsDown = false
         lastScrollAt = -.infinity
         twoActive = false
-        twoOrigins.removeAll()
         twoInvalidated = false
         prevTouchCount = 0
         firstFingerID = nil
         firstFingerDownAt = -.infinity
         lastTwoFingerTapAt = -.infinity
         twoSwipeActive = false
-        twoSwipeOrigins.removeAll()
         twoSwipeFired = false
         isTwoFingerVerticalSwiping = false
     }
@@ -209,7 +208,6 @@ public final class GestureRecognizer {
         defer { prevTouchCount = touches.count }
         guard config.twoFingerDoubleTap != .none else {
             twoActive = false
-            twoOrigins.removeAll()
             return nil
         }
 
@@ -257,7 +255,8 @@ public final class GestureRecognizer {
             twoActive = true
             twoStartTime = t
             twoInvalidated = false
-            twoOrigins = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, ($0.x, $0.y)) })
+            twoID0 = t0.id; twoOrig0X = t0.x; twoOrig0Y = t0.y
+            twoID1 = t1.id; twoOrig1X = t1.x; twoOrig1Y = t1.y
             return nil
         }
 
@@ -266,23 +265,23 @@ public final class GestureRecognizer {
         }
 
         var remainingCount = 0
+        let maxMoveSq = config.twoFingerTapMaxMovement * config.twoFingerTapMaxMovement
         for touch in touches {
-            if let origin = twoOrigins[touch.id] {
+            if touch.id == twoID0 {
                 remainingCount += 1
-                let dx = touch.x - origin.x
-                let dy = touch.y - origin.y
-                if dx * dx + dy * dy > config.twoFingerTapMaxMovement * config.twoFingerTapMaxMovement {
-                    twoInvalidated = true
-                }
+                let dx = touch.x - twoOrig0X, dy = touch.y - twoOrig0Y
+                if dx * dx + dy * dy > maxMoveSq { twoInvalidated = true }
+            } else if touch.id == twoID1 {
+                remainingCount += 1
+                let dx = touch.x - twoOrig1X, dy = touch.y - twoOrig1Y
+                if dx * dx + dy * dy > maxMoveSq { twoInvalidated = true }
             }
         }
 
         if remainingCount == 0 {
             let duration = t - twoStartTime
-            var cx = 0.0, cy = 0.0
-            let originCount = Double(max(1, twoOrigins.count))
-            for (_, o) in twoOrigins { cx += o.x; cy += o.y }
-            cx /= originCount; cy /= originCount
+            let cx = (twoOrig0X + twoOrig1X) * 0.5
+            let cy = (twoOrig0Y + twoOrig1Y) * 0.5
 
             // Require >= 15ms contact duration to reject 1-frame capacitive sensor flickers
             // while allowing crisp quick two-finger taps.
@@ -294,7 +293,6 @@ public final class GestureRecognizer {
                 && (t - lastScrollAt) >= config.scrollCooldown
                 && t >= cooldownUntil
             twoActive = false
-            twoOrigins.removeAll(keepingCapacity: true)
             twoInvalidated = false
             firstFingerID = nil
             firstFingerDownAt = -.infinity
@@ -325,7 +323,6 @@ public final class GestureRecognizer {
     private func updateTwoFingerVerticalSwipe(_ touches: [TouchSample], at t: TimeInterval) -> BrowserGestureAction? {
         guard config.twoFingerSwipeUp != .none || config.twoFingerSwipeDown != .none else {
             twoSwipeActive = false
-            twoSwipeOrigins.removeAll()
             isTwoFingerVerticalSwiping = false
             return nil
         }
@@ -333,7 +330,6 @@ public final class GestureRecognizer {
         guard touches.count == 2 else {
             if twoSwipeActive {
                 twoSwipeActive = false
-                twoSwipeOrigins.removeAll(keepingCapacity: true)
                 twoSwipeFired = false
                 isTwoFingerVerticalSwiping = false
             }
@@ -341,18 +337,26 @@ public final class GestureRecognizer {
         }
 
         let t0 = touches[0], t1 = touches[1]
-        if !twoSwipeActive || twoSwipeOrigins[t0.id] == nil || twoSwipeOrigins[t1.id] == nil {
+        let matchedDirect = twoSwipeActive && t0.id == swipeID0 && t1.id == swipeID1
+        let matchedSwapped = twoSwipeActive && t0.id == swipeID1 && t1.id == swipeID0
+        if !matchedDirect && !matchedSwapped {
             twoSwipeActive = true
             twoSwipeStartTime = t
-            twoSwipeOrigins = [t0.id: (t0.x, t0.y), t1.id: (t1.x, t1.y)]
+            swipeID0 = t0.id; swipeOrig0X = t0.x; swipeOrig0Y = t0.y
+            swipeID1 = t1.id; swipeOrig1X = t1.x; swipeOrig1Y = t1.y
             twoSwipeFired = buttonIsDown
             isTwoFingerVerticalSwiping = false
             return nil
         }
 
-        guard let o0 = twoSwipeOrigins[t0.id], let o1 = twoSwipeOrigins[t1.id] else { return nil }
-        let dx0 = t0.x - o0.x, dy0 = t0.y - o0.y
-        let dx1 = t1.x - o1.x, dy1 = t1.y - o1.y
+        let dx0: Double, dy0: Double, dx1: Double, dy1: Double
+        if matchedDirect {
+            dx0 = t0.x - swipeOrig0X; dy0 = t0.y - swipeOrig0Y
+            dx1 = t1.x - swipeOrig1X; dy1 = t1.y - swipeOrig1Y
+        } else {
+            dx0 = t0.x - swipeOrig1X; dy0 = t0.y - swipeOrig1Y
+            dx1 = t1.x - swipeOrig0X; dy1 = t1.y - swipeOrig0Y
+        }
 
         // BOTH fingers must move in the same vertical direction — a resting finger nudged
         // slightly (~0.02-0.03) while the other finger flicks (0.25) has low symmetry (< 0.25)

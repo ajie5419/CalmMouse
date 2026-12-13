@@ -63,6 +63,7 @@ final class Settings: ObservableObject {
         static let twoFingerDoubleTapAction = "twoFingerDoubleTapAction"
         static let twoFingerSwipeUpAction = "twoFingerSwipeUpAction"
         static let twoFingerSwipeDownAction = "twoFingerSwipeDownAction"
+        static let circleAppSwitcher = "circleAppSwitcher"
         static let customPresets = "customPresets"
         static let onboardingCompleted = "onboardingCompleted"
         static let accessibilityPromptShown = "accessibilityPromptShown"
@@ -183,6 +184,7 @@ final class Settings: ObservableObject {
     @Published var twoFingerDoubleTapAction: BrowserGestureAction { didSet { d.set(twoFingerDoubleTapAction.rawValue, forKey: Key.twoFingerDoubleTapAction); changed() } }
     @Published var twoFingerSwipeUpAction: BrowserGestureAction { didSet { d.set(twoFingerSwipeUpAction.rawValue, forKey: Key.twoFingerSwipeUpAction); changed() } }
     @Published var twoFingerSwipeDownAction: BrowserGestureAction { didSet { d.set(twoFingerSwipeDownAction.rawValue, forKey: Key.twoFingerSwipeDownAction); changed() } }
+    @Published var circleAppSwitcher: Bool { didSet { d.set(circleAppSwitcher, forKey: Key.circleAppSwitcher); changed() } }
     /// nil until the user has chosen a speed for the Magic Mouse.
     var chosenMagicMouseTrackingSpeed: Double? { d.object(forKey: Key.magicMouseTrackingSpeed) == nil ? nil : magicMouseTrackingSpeed }
     /// nil until the user has chosen a custom acceleration strength.
@@ -237,6 +239,7 @@ final class Settings: ObservableObject {
             Key.twoFingerDoubleTapAction: BrowserGestureAction.closeTab.rawValue,
             Key.twoFingerSwipeUpAction: BrowserGestureAction.previousTab.rawValue,
             Key.twoFingerSwipeDownAction: BrowserGestureAction.nextTab.rawValue,
+            Key.circleAppSwitcher: true,
         ])
         loading = true
         enabled = d.bool(forKey: Key.enabled)
@@ -287,6 +290,7 @@ final class Settings: ObservableObject {
         twoFingerDoubleTapAction = BrowserGestureAction(rawValue: d.string(forKey: Key.twoFingerDoubleTapAction) ?? "") ?? .closeTab
         twoFingerSwipeUpAction = BrowserGestureAction(rawValue: d.string(forKey: Key.twoFingerSwipeUpAction) ?? "") ?? .previousTab
         twoFingerSwipeDownAction = BrowserGestureAction(rawValue: d.string(forKey: Key.twoFingerSwipeDownAction) ?? "") ?? .nextTab
+        circleAppSwitcher = d.bool(forKey: Key.circleAppSwitcher)
         modifierActions = Settings.loadModifierActions(d)
         appRules = Settings.loadAppRules(d)
         customPresets = Settings.loadCustomPresets(d)

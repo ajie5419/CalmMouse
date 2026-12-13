@@ -59,6 +59,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tapToClick.onTwoFingerSwipeSuppressChanged = { [weak self] swiping in
             self?.updateMultiFingerScrollSuppression(swiping: swiping)
         }
+        tapToClick.onCircleScrollSuppressChanged = { [weak self] _ in
+            guard let self else { return }
+            self.updateMultiFingerScrollSuppression(swiping: self.tapToClick.gestures.isTwoFingerVerticalSwiping)
+        }
         tapToClick.onBrowserGestureFired = { [weak self] in
             self?.tap.withBlocker { $0.suppressExternally(until: MachTime.now() + 0.30) }
         }
@@ -247,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // so tap-to-click rides the same lifecycle.
         if TapController.shouldRun(enabled: settings.enabled, tapToClick: settings.tapToClick,
                                    threeFingerMiddleClick: settings.threeFingerMiddleClick,
-                                   browserGestures: settings.gestureConfig.hasAnyAction,
+                                   browserGestures: settings.gestureConfig.hasAnyAction || settings.circleAppSwitcher,
                                    preClickScrollLock: settings.preClickScrollLock || settings.preClickPointerFreeze || (settings.momentumEnabled && settings.stopMomentumOnTouch),
                                    restingFingerHorizontalScroll: !settings.blockHorizontalScroll,
                                    edgeRejection: settings.edgeRejectionMargin > 0.001,
@@ -303,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applySettings() {
         applyGripParameters()
         tapToClick.gestures.config = settings.gestureConfig
+        tapToClick.circleGesture.enabled = settings.circleAppSwitcher
         tapToClick.preClick.enabled = settings.preClickScrollLock || settings.preClickPointerFreeze
         tap.withStateLock {
             tap.jitterFilter.enabled = settings.clickAntiJitter
@@ -351,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateActiveApp() {
         let app = NSWorkspace.shared.frontmostApplication
+        RadialAppSwitcher.shared.noteActivated(app)
         let bid = app?.bundleIdentifier
         let changed = tap.withBlocker { b -> Bool in
             let diff = bid != b.activeBundleID
@@ -364,14 +370,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshStatusIcon()
     }
 
-    /// Suppresses Magic Mouse page scrolling ONLY while both fingers are actively moving vertically
-    /// together in a browser, so resting one finger while scrolling with the other works normally.
+    /// Suppresses Magic Mouse page scrolling while either two-finger vertical browser swiping
+    /// or single-finger circle app-switching is active.
     private func updateMultiFingerScrollSuppression(swiping: Bool) {
         let gc = settings.gestureConfig
         let wantsVerticalSwipe = gc.enabled && (gc.twoFingerSwipeUp != .none || gc.twoFingerSwipeDown != .none)
+        let circleActive = settings.enabled && settings.circleAppSwitcher && tapToClick.circleGesture.isSuppressingScroll
         tap.withBlocker { b in
             let appMatches = !gc.browsersOnly || BrowserApps.isBrowser(b.activeBundleID)
-            b.externalSuppressActive = settings.enabled && wantsVerticalSwipe && appMatches && swiping
+            let twoFingerActive = settings.enabled && wantsVerticalSwipe && appMatches && swiping
+            b.externalSuppressActive = twoFingerActive || circleActive
         }
     }
 
